@@ -1,9 +1,10 @@
 param(
-    [Parameter(Mandatory = $true)][string]$AppDir,
-    [Parameter(Mandatory = $true)][string]$UvExe
+    [Parameter(Mandatory = $true)][string]$AppDir
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
 $logPath = Join-Path $AppDir "setup.log"
 try { Start-Transcript -Path $logPath -Force | Out-Null } catch { }
 
@@ -15,32 +16,45 @@ try {
     $marker = Join-Path $AppDir "setup-ok.txt"
 
     if (Test-Path $marker) { Remove-Item -Force $marker }
-
-    $env:UV_PYTHON_INSTALL_DIR = $pythonDir
-    $env:UV_CACHE_DIR = $cacheDir
-    $env:UV_NO_MODIFY_PATH = "1"
-
     foreach ($path in @($venv, $pythonDir, $cacheDir)) {
         if (Test-Path $path) { Remove-Item -Recurse -Force $path }
     }
 
-    & $UvExe python install 3.12
-    if ($LASTEXITCODE -ne 0) { throw "uv python install failed with exit code $LASTEXITCODE" }
+    $pythonVersion = "3.12.8"
+    $pythonInstaller = Join-Path $cacheDir "python-$pythonVersion-amd64.exe"
+    $pythonUrl = "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-amd64.exe"
+    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 
-    & $UvExe venv --python 3.12 --python-preference only-managed $venv
-    if ($LASTEXITCODE -ne 0) { throw "uv venv failed with exit code $LASTEXITCODE" }
+    Write-Host "Downloading Python $pythonVersion from $pythonUrl"
+    Invoke-WebRequest -Uri $pythonUrl -OutFile $pythonInstaller -UseBasicParsing
 
-    $python = Join-Path $venv "Scripts\python.exe"
-    & $UvExe pip install --python $python $appSource
-    if ($LASTEXITCODE -ne 0) { throw "uv pip install failed with exit code $LASTEXITCODE" }
+    Write-Host "Installing Python $pythonVersion to $pythonDir"
+    $installArgs = "/quiet InstallAllUsers=0 TargetDir=`"$pythonDir`" Include_pip=1 Include_tcltk=1 Include_launcher=0 InstallLauncherAllUsers=0 PrependPath=0 AppendPath=0 Shortcuts=0 AssociateFiles=0 Include_test=0 Include_doc=0"
+    $process = Start-Process -FilePath $pythonInstaller -ArgumentList $installArgs -Wait -PassThru
+    if ($process.ExitCode -notin @(0, 3010)) {
+        throw "Python installer failed with exit code $($process.ExitCode)"
+    }
 
-    & $python -c "import tkinter"
+    $python = Join-Path $pythonDir "python.exe"
+    if (-not (Test-Path $python)) { throw "Python was not installed at $pythonDir" }
+
+    & $python -m venv $venv
+    if ($LASTEXITCODE -ne 0) { throw "venv creation failed with exit code $LASTEXITCODE" }
+
+    $venvPython = Join-Path $venv "Scripts\python.exe"
+    & $venvPython -m pip install --upgrade pip
+    if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed with exit code $LASTEXITCODE" }
+
+    & $venvPython -m pip install $appSource
+    if ($LASTEXITCODE -ne 0) { throw "pip install failed with exit code $LASTEXITCODE" }
+
+    & $venvPython -c "import tkinter"
     if ($LASTEXITCODE -ne 0) { throw "The Python runtime is missing tkinter." }
 
     $pythonw = Join-Path $venv "Scripts\pythonw.exe"
     if (-not (Test-Path $pythonw)) { throw "pythonw.exe was not created." }
 
-    & $python -m playwright install firefox
+    & $venvPython -m playwright install firefox
     if ($LASTEXITCODE -ne 0) { throw "playwright install failed with exit code $LASTEXITCODE" }
 
     $gui = Join-Path $venv "Scripts\sugar-gui.exe"

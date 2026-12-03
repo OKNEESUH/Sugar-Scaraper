@@ -2,7 +2,7 @@
 ; Build with build-installer.ps1 / build-installer.bat
 
 #define MyAppName "sugarScraper"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppPublisher "sugarScraper"
 #define MyAppExeName "sugar-gui.exe"
 
@@ -28,7 +28,7 @@ MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupLogging=yes
-VersionInfoVersion=0.1.0.0
+VersionInfoVersion=0.1.1.0
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} installer
 
@@ -46,7 +46,6 @@ Source: "..\sugarscraper\*"; DestDir: "{app}\app\sugarscraper"; Flags: recursesu
 Source: "..\pyproject.toml"; DestDir: "{app}\app"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}\app"; Flags: ignoreversion
 Source: "..\requirements.txt"; DestDir: "{app}\app"; Flags: ignoreversion
-Source: "vendor\uv.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "setup-env.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "assets\sugarScraper.ico"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -56,7 +55,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\venv\Scripts\{#MyAppExeName
 Name: "{autoprograms}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\setup-env.ps1"" -AppDir ""{app}"" -UvExe ""{app}\tools\uv.exe"""; StatusMsg: "Installing Python, packages and Firefox (internet required, this takes a few minutes)..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\setup-env.ps1"" -AppDir ""{app}"""; StatusMsg: "Installing Python, packages and Firefox (internet required, this takes a few minutes)..."; Flags: runhidden waituntilterminated
 Filename: "{app}\venv\Scripts\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Check: FileExists(ExpandConstant('{app}\setup-ok.txt'))
 
 [UninstallDelete]
@@ -75,7 +74,7 @@ begin
   begin
     if not FileExists(ExpandConstant('{app}\setup-ok.txt')) then
       MsgBox('Setup could not finish installing Python and its packages.' + #13#10 +
-             'Check your internet connection, then run the installer again.' + #13#10 + #13#10 +
+             'Open the log below for the exact failing step.' + #13#10 + #13#10 +
              'Details: ' + ExpandConstant('{app}\setup.log'),
              mbError, MB_OK);
   end;

@@ -9,7 +9,6 @@ dist/
 .direnv/
 result
 result-*
-installer/vendor/
 installer/output/
 .pytest_cache/
 *.zip

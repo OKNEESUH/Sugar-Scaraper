@@ -106,14 +106,14 @@ optional desktop shortcuts, Windows Search integration and an uninstaller:
    <https://jrsoftware.org/isdl.php>.
 2. Double-click `installer\build-installer.bat`, or run
    `powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1`.
-   The first build downloads `uv.exe`.
 3. Distribute `installer\output\sugarScraper-Setup.exe`.
 
 If you do not have a Windows machine, run the **Build Windows installer** workflow from
 the GitHub Actions tab (or push a `v*` tag). The setup exe is uploaded as an artifact.
 
-The installer is per-user (no UAC), creates the shortcuts, and downloads Python 3.12,
-the packages and Playwright Firefox during setup, so the target PC needs internet.
+The installer is per-user (no UAC), creates the shortcuts, and downloads Python 3.12
+from python.org plus the packages and Playwright Firefox during setup, so the target PC
+needs internet.
 Uninstall keeps `downloads\` and `%USERPROFILE%\.sugar-scraper`. The setup is not
 code-signed, so SmartScreen may ask: **More info → Run anyway**.
 
@@ -289,7 +289,7 @@ sugarScraper/
 ├── installer/
 │   ├── sugarScraper.iss     # Inno Setup wizard
 │   ├── setup-env.ps1        # hidden Python/package/browser setup
-│   ├── build-installer.ps1  # downloads uv + compiles the setup exe
+│   ├── build-installer.ps1  # compiles the setup exe
 │   ├── build-installer.bat  # double-click wrapper
 │   └── assets/sugarScraper.ico
 ├── flake.nix           # Python + Playwright + Firefox/Chromium + yt-dlp

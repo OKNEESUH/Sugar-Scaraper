@@ -19,10 +19,10 @@ Builds a standard Inno Setup wizard with:
 
 3. The setup executable is `output\sugarScraper-Setup.exe`.
 
-The build script downloads `uv.exe` into `vendor\` if it is missing. The installer
-downloads Python 3.12, the Python packages and Playwright's Firefox at install time,
-so the target PC needs internet. Uninstall keeps `{app}\downloads` and
-`%USERPROFILE%\.sugar-scraper` (cookies and data).
+The installer downloads Python 3.12 from python.org, then the Python packages and
+Playwright's Firefox, so the target PC needs internet. Uninstall keeps
+`{app}\downloads` and `%USERPROFILE%\.sugar-scraper` (cookies and data).
 
-The setup is not code-signed, so Windows may show SmartScreen:
+If setup fails, open `setup.log` in the install directory; it records the exact
+failing command. The setup is not code-signed, so Windows may show SmartScreen:
 **More info → Run anyway**.

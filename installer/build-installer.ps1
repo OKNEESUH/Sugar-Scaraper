@@ -3,24 +3,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$vendor = Join-Path $here "vendor"
-New-Item -ItemType Directory -Force -Path $vendor | Out-Null
-
-$uv = Join-Path $vendor "uv.exe"
-if (-not (Test-Path $uv)) {
-    Write-Host "Downloading uv.exe..."
-    $zip = Join-Path $env:TEMP "uv-windows.zip"
-    Invoke-WebRequest -Uri "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip
-    $extract = Join-Path $env:TEMP "uv-windows"
-    if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
-    Expand-Archive -Path $zip -DestinationPath $extract -Force
-    $found = Get-ChildItem -Path $extract -Filter "uv.exe" -Recurse | Select-Object -First 1
-    if (-not $found) { throw "uv.exe was not found in the downloaded archive." }
-    Copy-Item $found.FullName $uv -Force
-}
 
 if (-not $InnoCompiler) {
     $candidates = @()
