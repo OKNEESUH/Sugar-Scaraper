@@ -206,7 +206,7 @@ class App:
             if browser.has_session(ctx):
                 self.post_log("Already logged in. Session saved.")
                 return
-            page = ctx.new_page()
+            page = browser.open_page(ctx)
             page.goto(
                 "https://www.instagram.com/accounts/login/",
                 wait_until="domcontentloaded",

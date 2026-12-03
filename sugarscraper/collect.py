@@ -10,6 +10,8 @@ from typing import Any
 
 from playwright.sync_api import BrowserContext, Page, Response
 
+from . import browser
+
 REEL_HREF_RE = re.compile(r"/reels?/([A-Za-z0-9_-]{5,})")
 API_HINTS = ("graphql", "/api/v1/")
 TIMESTAMP_KEYS = ("taken_at_timestamp", "taken_at", "date_gmt", "date", "created_at")
@@ -64,7 +66,7 @@ def collect_reels(
     stop_on_known: bool = False,
     debug: bool = False,
 ) -> list[Reel]:
-    page = ctx.new_page()
+    page = browser.open_page(ctx)
     found: dict[str, dict[str, Any]] = {}
     stats: dict[str, Any] = {
         "responses": 0,

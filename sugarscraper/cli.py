@@ -148,7 +148,7 @@ def ensure_login(engine: str, *, force: bool = False) -> bool:
         engine=engine,
         import_firefox=not force,
     ) as ctx:
-        page = ctx.new_page()
+        page = browser.open_page(ctx)
         page.goto("https://www.instagram.com/accounts/login/", wait_until="domcontentloaded")
         try:
             input("\nPress Enter once you are logged in... ")

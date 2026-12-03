@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from playwright.sync_api import BrowserContext, sync_playwright
+from playwright.sync_api import BrowserContext, Page, sync_playwright
 
 from . import firefox
 
@@ -31,6 +31,25 @@ def ensure_dirs() -> None:
 
 def profile_dir(engine: str) -> Path:
     return PROFILES_DIR / engine
+
+
+def open_page(ctx: BrowserContext) -> Page:
+    """Reuse the initial page opened by launch_persistent_context.
+
+    A persistent context starts with one blank page/window. Calling
+    ctx.new_page() for the scrape creates a second window in Firefox; navigate
+    the existing page instead and close any extra restored pages.
+    """
+    pages = [page for page in ctx.pages if not page.is_closed()]
+    if not pages:
+        return ctx.new_page()
+    page = pages[0]
+    for extra in pages[1:]:
+        try:
+            extra.close()
+        except Exception:
+            pass
+    return page
 
 
 @contextmanager
