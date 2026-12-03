@@ -111,9 +111,12 @@ at 360x640, both JPEG quality 72. A typical cover is tens of kilobytes, not the
 megabytes of the video. They are stored under `~/.sugar-scraper/thumbnails/`; the
 archive itself never contains image files.
 
-Use **Fetch previews** in the GUI to backfill the bundled 556-reel archive. That first
-pass can take several minutes because it downloads one small image per reel, and it is
-resumable: covers that already exist are skipped.
+The GUI loads the selected reel's preview automatically, preloads the first visible
+screenful, and queues more as you scroll. Failed covers go into a 6-hour backoff so a
+bad request is not retried on every launch. Use **Fetch previews** when you want to
+force a full backfill of the bundled 556-reel archive; that pass can take several minutes
+because it downloads one small image per reel, and it is resumable: covers that already
+exist are skipped.
 
 ## Share with Windows friends
 
@@ -175,8 +178,9 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
   images for the new reels.
 - **Sync + Download** does the same and downloads only the new links. If there are none,
   it reports that and downloads nothing.
-- **Fetch previews** backfills cover images for old or bundled reels that do not have
-  one yet. The seed archive intentionally ships without images.
+- **Fetch previews** forces a full backfill of cover images for old or bundled reels.
+  The seed archive intentionally ships without images. Visible rows load automatically
+  in the background, and the selected reel gets its preview as soon as you click it.
 - **Download selected** downloads any rows you select (Ctrl/Shift-click for several).
 - **Check for updates** checks GitHub Releases; the app also checks automatically on
   launch and offers to install a newer version.

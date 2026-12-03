@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import tempfile
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -20,6 +23,8 @@ PREVIEW_BOX = (280, 420)
 JPEG_QUALITY = 72
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+FAILURE_RETRY_SECONDS = 6 * 60 * 60
+_FAILURE_LOCK = threading.Lock()
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -45,6 +50,58 @@ def has(shortcode: str) -> bool:
         return preview_path(shortcode).is_file()
     except ThumbnailFailed:
         return False
+
+
+def should_retry(shortcode: str) -> bool:
+    """Return False while a previous failure is still in its backoff window."""
+    try:
+        code = _safe_code(shortcode)
+    except ThumbnailFailed:
+        return False
+    with _FAILURE_LOCK:
+        failures = _load_failures()
+    failed_at = failures.get(code)
+    if not isinstance(failed_at, (int, float)):
+        return True
+    return time.time() - float(failed_at) >= FAILURE_RETRY_SECONDS
+
+
+def mark_failed(shortcode: str) -> None:
+    try:
+        code = _safe_code(shortcode)
+    except ThumbnailFailed:
+        return
+    with _FAILURE_LOCK:
+        failures = _load_failures()
+        failures[code] = int(time.time())
+        try:
+            _save_failures(failures)
+        except OSError:
+            pass
+
+
+def mark_ok(shortcode: str) -> None:
+    try:
+        code = _safe_code(shortcode)
+    except ThumbnailFailed:
+        return
+    with _FAILURE_LOCK:
+        failures = _load_failures()
+        if code not in failures:
+            return
+        failures.pop(code, None)
+        try:
+            _save_failures(failures)
+        except OSError:
+            pass
+
+
+def clear_failures() -> None:
+    with _FAILURE_LOCK:
+        try:
+            _failure_path().unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def fetch(
@@ -191,6 +248,29 @@ def _write_images(image: Image.Image, shortcode: str) -> Path:
     small.save(small_tmp, "JPEG", quality=80, optimize=True)
     small_tmp.replace(small_target)
     return target
+
+
+def _failure_path() -> Path:
+    return browser.THUMBNAIL_DIR / "failures.json"
+
+
+def _load_failures() -> dict[str, Any]:
+    path = _failure_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_failures(failures: dict[str, Any]) -> None:
+    path = _failure_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(failures, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def _safe_code(value: str) -> str:

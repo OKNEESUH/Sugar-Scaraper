@@ -64,6 +64,15 @@ class App:
         self._thumb_cache: dict[str, ImageTk.PhotoImage] = {}
         self._preview_cache: dict[str, ImageTk.PhotoImage] = {}
         self._preview_photo: ImageTk.PhotoImage | None = None
+        self.auto_previews_enabled = True
+        self._preview_queue: queue.Queue[tuple[dict[str, Any], bool]] = queue.Queue()
+        self._preview_queued: set[str] = set()
+        self._preview_inflight: set[str] = set()
+        self._preview_loading: set[str] = set()
+        self._preview_lock = threading.Lock()
+        self._preview_worker: threading.Thread | None = None
+        self._prime_after: str | None = None
+        self._code_to_iid: dict[str, str] = {}
 
         self.font_family = self._pick_font(
             (
@@ -476,13 +485,18 @@ class App:
         scrollbar = ttk.Scrollbar(
             tree_frame,
             orient="vertical",
-            command=self.tree.yview,
+            command=self._scroll_tree,
             style="Vertical.TScrollbar",
         )
         scrollbar.pack(side="right", fill="y")
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         self.tree.bind("<Double-1>", self.on_double_click)
+        self.tree.bind("<MouseWheel>", self._on_tree_scroll, add="+")
+        self.tree.bind("<Button-4>", self._on_tree_scroll, add="+")
+        self.tree.bind("<Button-5>", self._on_tree_scroll, add="+")
+        self.tree.bind("<KeyRelease>", self._on_tree_scroll, add="+")
+        self.tree.bind("<Configure>", self._on_tree_scroll, add="+")
 
         self.empty_label = tk.Label(
             tree_frame,
@@ -662,6 +676,7 @@ class App:
 
     def _on_select(self, _event: tk.Event | None = None) -> None:
         self._update_preview()
+        self._queue_selected_preview()
 
     def _render_rows(self) -> None:
         selected_code = ""
@@ -673,6 +688,7 @@ class App:
                 selected_code = ""
 
         self.tree.delete(*self.tree.get_children())
+        self._code_to_iid = {}
         query = self.search_var.get().strip().lower()
         shown = 0
         for index, record in enumerate(self.rows):
@@ -683,14 +699,18 @@ class App:
             if query and query not in haystack:
                 continue
             tag = "odd" if shown % 2 == 0 else "even"
+            iid = str(index)
+            code = str(record.get("shortcode") or "")
             self.tree.insert(
                 "",
                 "end",
-                iid=str(index),
+                iid=iid,
                 image=self._thumb_for(record),
                 values=(index + 1, self._format_posted(record), record.get("url", "")),
                 tags=(tag,),
             )
+            if code:
+                self._code_to_iid[code] = iid
             shown += 1
 
         if selected_code:
@@ -728,6 +748,7 @@ class App:
             self.status_label.config(text=f"{len(self.rows)} reels")
             self.list_hint.config(text="")
         self._update_action_states()
+        self._schedule_visible_previews()
 
     @staticmethod
     def _format_posted(record: dict[str, Any]) -> str:
@@ -808,17 +829,33 @@ class App:
         self.preview_date.config(text=self._format_posted(record))
         self.preview_url.config(text=str(record.get("url") or ""))
         has_preview = thumbs.has(code)
+        loading = code in self._preview_loading
         if len(selection) > 1:
             note = f"{len(selection)} selected; showing the first."
+        elif loading:
+            note = "Loading cover image..."
         elif has_preview:
             note = "Compressed cover image from Instagram."
         else:
             note = "No cover saved yet. Use Fetch previews."
         self.preview_note.config(text=note)
-        self.preview_fetch_button.configure(
-            text="Preview saved" if has_preview else "Fetch preview"
-        )
+        if loading:
+            button_text = "Loading..."
+        elif has_preview:
+            button_text = "Preview saved"
+        else:
+            button_text = "Fetch preview"
+        self.preview_fetch_button.configure(text=button_text)
         self._update_action_states()
+
+    def _selected_record(self) -> dict[str, Any] | None:
+        selection = self.tree.selection()
+        if not selection:
+            return None
+        try:
+            return self.rows[int(selection[0])]
+        except (IndexError, ValueError):
+            return None
 
     def _update_action_states(self) -> None:
         if self.busy:
@@ -830,15 +867,161 @@ class App:
         self.open_button.configure(state=state)
 
         selected_has_preview = False
-        if selection:
-            try:
-                code = str(self.rows[int(selection[0])].get("shortcode") or "")
-                selected_has_preview = thumbs.has(code)
-            except (IndexError, ValueError):
-                selected_has_preview = False
+        selected_loading = False
+        record = self._selected_record()
+        if record is not None:
+            code = str(record.get("shortcode") or "")
+            selected_has_preview = thumbs.has(code)
+            selected_loading = code in self._preview_loading
         self.preview_fetch_button.configure(
-            state="disabled" if selected_has_preview or not has_selection else "normal"
+            state=(
+                "disabled"
+                if selected_has_preview or selected_loading or not has_selection
+                else "normal"
+            )
         )
+
+    def _schedule_visible_previews(self, delay: int = 600) -> None:
+        if self._prime_after is not None:
+            try:
+                self.root.after_cancel(self._prime_after)
+            except tk.TclError:
+                pass
+        self._prime_after = self.root.after(delay, self._prime_visible_previews)
+
+    def _prime_visible_previews(self) -> None:
+        self._prime_after = None
+        if not self.auto_previews_enabled or self.busy:
+            return
+        for record in self._visible_preview_records():
+            self._queue_preview(record)
+
+    def _visible_preview_records(self, limit: int = 24) -> list[dict[str, Any]]:
+        visible: list[dict[str, Any]] = []
+        for iid in self.tree.get_children():
+            try:
+                box = self.tree.bbox(iid)
+            except tk.TclError:
+                box = ()
+            if not box:
+                continue
+            try:
+                record = self.rows[int(iid)]
+            except (IndexError, ValueError):
+                continue
+            visible.append(record)
+            if len(visible) >= limit:
+                break
+        return visible
+
+    def _on_tree_scroll(self, _event: tk.Event | None = None) -> None:
+        self._schedule_visible_previews(300)
+
+    def _scroll_tree(self, *args: Any) -> None:
+        self.tree.yview(*args)
+        self._on_tree_scroll()
+
+    def _queue_selected_preview(self) -> None:
+        record = self._selected_record()
+        if record is not None:
+            self._queue_preview(record)
+
+    def _queue_preview(self, record: dict[str, Any], *, force: bool = False) -> None:
+        if not self.auto_previews_enabled or self.busy:
+            return
+        code = record.get("shortcode")
+        if not isinstance(code, str) or not code:
+            return
+        if thumbs.has(code):
+            return
+        if not force and not thumbs.should_retry(code):
+            return
+
+        with self._preview_lock:
+            if code in self._preview_queued or code in self._preview_inflight:
+                return
+            if self._preview_queue.qsize() >= 50:
+                return
+            self._preview_queued.add(code)
+            self._preview_loading.add(code)
+            self._preview_queue.put((record, force))
+            if self._preview_worker is None or not self._preview_worker.is_alive():
+                self._preview_worker = threading.Thread(
+                    target=self._auto_preview_worker,
+                    daemon=True,
+                )
+                self._preview_worker.start()
+
+        selected = self._selected_record()
+        if selected is not None and str(selected.get("shortcode") or "") == code:
+            self._update_preview()
+
+    def _auto_preview_worker(self) -> None:
+        try:
+            cookie = self._cookie_file()
+        except Exception:
+            cookie = None
+
+        while True:
+            with self._preview_lock:
+                try:
+                    record, force = self._preview_queue.get_nowait()
+                except queue.Empty:
+                    self._preview_worker = None
+                    return
+                code = str(record.get("shortcode") or "")
+                self._preview_queued.discard(code)
+                self._preview_inflight.add(code)
+
+            while self.busy:
+                time.sleep(0.5)
+
+            try:
+                if thumbs.has(code):
+                    thumbs.mark_ok(code)
+                    self.queue.put(("preview_ready", code))
+                    continue
+                if not force and not thumbs.should_retry(code):
+                    self.queue.put(("preview_failed", code))
+                    continue
+                if cookie is None:
+                    try:
+                        cookie = self._cookie_file()
+                    except Exception:
+                        cookie = None
+                thumbs.fetch(record, cookie)
+                thumbs.mark_ok(code)
+                self.queue.put(("preview_ready", code))
+            except Exception as exc:
+                thumbs.mark_failed(code)
+                self.post_log(f"Preview unavailable for {code}: {exc}")
+                self.queue.put(("preview_failed", code))
+            finally:
+                with self._preview_lock:
+                    self._preview_inflight.discard(code)
+                    self._preview_loading.discard(code)
+
+    def _on_preview_ready(self, code: str) -> None:
+        self._preview_loading.discard(code)
+        self._thumb_cache.pop(code, None)
+        self._preview_cache.pop(code, None)
+        iid = self._code_to_iid.get(code)
+        if iid and self.tree.exists(iid):
+            try:
+                record = self.rows[int(iid)]
+            except (IndexError, ValueError):
+                record = None
+            if record is not None:
+                self.tree.item(iid, image=self._thumb_for(record))
+        selected = self._selected_record()
+        if selected is not None and str(selected.get("shortcode") or "") == code:
+            self._update_preview()
+
+    def _on_preview_failed(self, code: str) -> None:
+        self._preview_loading.discard(code)
+        selected = self._selected_record()
+        if selected is not None and str(selected.get("shortcode") or "") == code:
+            self._update_preview()
 
     # ------------------------------------------------------------------- logging
 
@@ -869,6 +1052,10 @@ class App:
                     self.refresh()
                 elif kind == "update_checked":
                     self._handle_update_check(value)
+                elif kind == "preview_ready":
+                    self._on_preview_ready(str(value))
+                elif kind == "preview_failed":
+                    self._on_preview_failed(str(value))
                 elif kind == "done":
                     self._set_busy(False)
                 elif kind == "quit":
@@ -903,6 +1090,7 @@ class App:
             button.configure(state=state)
         if not busy:
             self._update_action_states()
+            self._schedule_visible_previews()
 
     def _run(self, worker: Callable[[], None]) -> None:
         if self.busy:
@@ -1026,6 +1214,7 @@ class App:
             import_firefox=True,
         ) as ctx:
             if browser.has_session(ctx):
+                thumbs.clear_failures()
                 self.post_log("Already logged in. Session saved.")
                 return
             page = browser.open_page(ctx)
@@ -1036,6 +1225,7 @@ class App:
             for _ in range(300):
                 try:
                     if browser.has_session(ctx):
+                        thumbs.clear_failures()
                         self.post_log("Logged in. Session saved.")
                         return
                 except Exception:
@@ -1144,16 +1334,21 @@ class App:
             "several minutes for the bundled archive. Continue?",
         ):
             return
-        self._run(lambda: self._fetch_thumbnail_records(missing))
+        self._run(lambda: self._fetch_thumbnail_records(missing, force=True))
 
     def on_fetch_selected_preview(self) -> None:
         selection = self.tree.selection()
         if not selection:
             return
         record = self.rows[int(selection[0])]
-        self._run(lambda: self._fetch_thumbnail_records([record]))
+        self._run(lambda: self._fetch_thumbnail_records([record], force=True))
 
-    def _fetch_thumbnail_records(self, records: list[dict[str, Any]]) -> None:
+    def _fetch_thumbnail_records(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        force: bool = False,
+    ) -> None:
         todo: list[dict[str, Any]] = []
         seen: set[str] = set()
         for record in records:
@@ -1161,7 +1356,7 @@ class App:
             if not isinstance(code, str) or not code or code in seen:
                 continue
             seen.add(code)
-            if not thumbs.has(code):
+            if not thumbs.has(code) and (force or thumbs.should_retry(code)):
                 todo.append(record)
 
         if not todo:
@@ -1191,13 +1386,16 @@ class App:
                 code = str(record.get("shortcode") or "")
                 try:
                     thumbs.fetch(record, cookie)
+                    thumbs.mark_ok(code)
                     with lock:
                         stats["ok"] += 1
                 except thumbs.ThumbnailFailed as exc:
+                    thumbs.mark_failed(code)
                     self.post_log(f"  {code}: {exc}")
                     with lock:
                         stats["failed"] += 1
                 except Exception as exc:
+                    thumbs.mark_failed(code)
                     self.post_log(f"  {code}: {exc}")
                     with lock:
                         stats["failed"] += 1
