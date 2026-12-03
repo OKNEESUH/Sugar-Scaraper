@@ -55,13 +55,13 @@ playwright install firefox chromium
 ## Use
 
 ```bash
-# One command: login -> scrape -> download the newest N.
-sugar run                 # asks "How many reels to scrape? [Enter = 1]: "
+# One command: login -> scrape new reels -> download them.
+sugar run
 
-# One command: login -> scrape only.
-sugar sync                # same prompt, no download
+# One command: login -> scrape new reels only.
+sugar sync
 
-# Or skip the prompt.
+# Optional cap on new reels.
 sugar run -n 5
 sugar sync -n 20
 
@@ -89,10 +89,11 @@ working. If Firefox has no Instagram session, `sugar login` falls back to openin
 window in Playwright's Firefox build; `sugar login --force` does that directly. Pass
 `--browser chromium` to `login` or `scrape` to drive Chromium instead.
 
-`sugar run` and `sugar sync` fold login and scrape into one step. They ask
-`How many reels to scrape? [Enter = 1]: ` unless you pass `-n/--count`, so a bare
-`sugar run` scrapes and downloads just the latest reel. Both merge new links into the
-existing archive; `sugar scrape` still replaces the whole list.
+`sugar run` and `sugar sync` fold login and scrape into one step. They walk the reels
+newest-first and stop as soon as they reach a shortcode already in the archive, so they
+only fetch new links. `-n/--count` is an optional cap. `run` downloads only those new
+links; if there are none, it says so and stops. `sugar scrape` still replaces the whole
+list.
 
 ## Share with Windows friends
 
@@ -133,9 +134,11 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
 
 - **Login** opens Playwright's Firefox for a manual login and waits until the session is
   saved. Use this if Firefox has no Instagram session.
-- **Sync** scrapes the newest N reels and merges them into
+- **Sync** walks the reels newest-first, stops at the first shortcode already in the
+  archive, and merges only the new links into
   `%USERPROFILE%\.sugar-scraper\data\links.json`.
-- **Sync + Download** does the same and then downloads those N.
+- **Sync + Download** does the same and downloads only the new links. If there are none,
+  it reports that and downloads nothing.
 - **Download selected** downloads any rows you select (Ctrl/Shift-click for several).
 - **Open downloads folder** opens `downloads\`.
 
@@ -187,6 +190,11 @@ shortcodes are base64-encoded media IDs and the upper bits are the upload time. 
 dates are marked with `~` in the table and carry `"estimated": true` in `links.json`.
 The derived values are monotonic with upload order, so the newest-first ordering is
 still correct.
+
+Every save deduplicates by shortcode. Sync uses that same key: because the grid is
+newest-first, reaching a reel that is already stored means the older reels are already
+in the archive, so the sync stops there. If you ever need to rebuild a gapped archive,
+run `sugar scrape` for a full replacement.
 
 ## Firefox session import
 

@@ -26,7 +26,7 @@ def add_count_option(parser: argparse.ArgumentParser) -> None:
         "--count",
         type=int,
         default=None,
-        help="How many reels to scrape (omit to be asked; Enter = 1)",
+        help="Optional cap on new reels (default: all new until a stored link)",
     )
 
 
@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sync = sub.add_parser(
         "sync",
-        help="Login, then scrape the newest reels (asks how many, default 1)",
+        help="Login, then scrape new reels until a stored link is reached",
     )
     add_scrape_options(sync)
     add_count_option(sync)
@@ -60,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser(
         "run",
-        help="Login, scrape the newest reels, then download them (asks how many, default 1)",
+        help="Login, scrape new reels, then download only those new links",
     )
     add_scrape_options(run)
     add_count_option(run)
@@ -94,23 +94,22 @@ def cmd_login(args: argparse.Namespace) -> None:
 
 
 def cmd_scrape(args: argparse.Namespace) -> None:
-    scrape_and_save(args, limit=None, merge=False)
+    scrape_and_save(args, limit=None, stop_on_known=False)
 
 
 def cmd_sync(args: argparse.Namespace) -> None:
-    count = resolve_count(args.count)
     if not ensure_login(args.browser):
         sys.exit(1)
-    scrape_and_save(args, limit=count, merge=True)
+    scrape_and_save(args, limit=args.count, stop_on_known=True)
 
 
 def cmd_run(args: argparse.Namespace) -> None:
-    count = resolve_count(args.count)
     if not ensure_login(args.browser):
         sys.exit(1)
 
-    reels = scrape_and_save(args, limit=count, merge=True)
+    reels = scrape_and_save(args, limit=args.count, stop_on_known=True)
     if not reels:
+        print("No new reels. Nothing to download.")
         return
 
     out_dir = Path(args.output).expanduser() if args.output else browser.DOWNLOAD_DIR
@@ -125,7 +124,7 @@ def cmd_run(args: argparse.Namespace) -> None:
             "Run `sugar login` if Instagram asked for a login."
         )
         sys.exit(1)
-    print(f"\nDone. Downloaded {len(reels)} reel(s) to {out_dir}.")
+    print(f"\nDone. Downloaded {len(reels)} new reel(s) to {out_dir}.")
 
 
 def ensure_login(engine: str, *, force: bool = False) -> bool:
@@ -166,10 +165,12 @@ def scrape_and_save(
     args: argparse.Namespace,
     *,
     limit: int | None,
-    merge: bool,
+    stop_on_known: bool,
 ) -> list[collect.Reel]:
     browser.ensure_dirs()
-    label = "all" if limit is None else f"the newest {limit}"
+    payload = store.load()
+    known = store.shortcodes(payload) if stop_on_known else set()
+    label = "new" if stop_on_known else "all"
     with browser.browser_context(
         headless=args.headless,
         engine=args.browser,
@@ -188,19 +189,24 @@ def scrape_and_save(
             args.username,
             max_scrolls=args.max_scrolls,
             limit=limit,
+            known=known,
+            stop_on_known=stop_on_known,
             debug=args.debug,
         )
 
     if not reels:
+        if stop_on_known:
+            print("\nNo new reels found.")
+            return []
         sys.exit(
             "No reels found. The account may have none, or Instagram changed its markup. "
             "Try the browser snippet in browser-snippet.js as a fallback."
         )
 
-    paths = store.save(reels, args.username, merge=merge)
+    paths = store.save(reels, args.username, merge=stop_on_known)
     dated = sum(1 for reel in reels if reel.taken_at is not None)
     estimated = sum(1 for reel in reels if reel.estimated)
-    print(f"\nScraped {len(reels)} reel(s)")
+    print(f"\nScraped {len(reels)} {'new ' if stop_on_known else ''}reel(s)")
     if estimated:
         print(
             f"Dates resolved for {dated}/{len(reels)} reels "
@@ -208,32 +214,16 @@ def scrape_and_save(
         )
     else:
         print(f"Dates resolved for {dated}/{len(reels)} reels.")
-    if merge:
+    if stop_on_known:
         saved = store.load()
         if saved:
-            print(f"Archive now has {saved.get('count', len(saved.get('reels', [])))} reels.")
+            total = saved.get("count", len(saved.get("reels", [])))
+            print(f"Archive now has {total} reels.")
     for path in paths:
         print(f"  {path}")
     print("\nNewest 5:")
     print(store.format_table([reel.to_dict() for reel in reels], limit=5))
     return reels
-
-
-def resolve_count(count: int | None) -> int:
-    if count is not None:
-        return max(1, count)
-    try:
-        raw = input("How many reels to scrape? [Enter = 1]: ").strip()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return 1
-    if not raw:
-        return 1
-    try:
-        return max(1, int(raw))
-    except ValueError:
-        print("Not a number; using 1.")
-        return 1
 
 
 def cmd_list(args: argparse.Namespace) -> None:

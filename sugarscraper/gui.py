@@ -46,10 +46,6 @@ class App:
         )
         self.profile_label.pack(side="left")
 
-        ttk.Label(top, text="How many:").pack(side="left", padx=(18, 4))
-        self.count_var = tk.IntVar(value=1)
-        ttk.Spinbox(top, from_=1, to=5000, textvariable=self.count_var, width=7).pack(side="left")
-
         self.login_button = ttk.Button(top, text="Login", command=self.on_login)
         self.login_button.pack(side="left", padx=(10, 0))
         self.sync_button = ttk.Button(top, text="Sync", command=self.on_sync)
@@ -194,15 +190,6 @@ class App:
         finally:
             self.post_done()
 
-    def _read_count(self) -> int:
-        try:
-            value = int(self.count_var.get())
-        except Exception:
-            value = 1
-        value = max(1, value)
-        self.count_var.set(value)
-        return value
-
     def on_login(self) -> None:
         self._run(self._login)
 
@@ -248,14 +235,12 @@ class App:
         return "sessionid" in text
 
     def on_sync(self) -> None:
-        count = self._read_count()
-        self._run(lambda: self._sync(count, download=False))
+        self._run(lambda: self._sync(download=False))
 
     def on_sync_download(self) -> None:
-        count = self._read_count()
-        self._run(lambda: self._sync(count, download=True))
+        self._run(lambda: self._sync(download=True))
 
-    def _sync(self, count: int, *, download: bool) -> None:
+    def _sync(self, *, download: bool) -> None:
         if not self._has_any_session():
             self.post_log(
                 "Not logged in. Click Login, or log in at instagram.com in Firefox, then retry."
@@ -265,8 +250,10 @@ class App:
         session = firefox.find_session()
         if session is not None:
             self.post_log(f"Using the Instagram session from Firefox: {session.profile}")
+        payload = store.load()
+        known = store.shortcodes(payload)
         browser.ensure_dirs()
-        self.post_log(f"Scraping the newest {count} reel(s)...")
+        self.post_log("Looking for new reels...")
         with browser.browser_context(
             headless=False,
             engine="firefox",
@@ -278,14 +265,22 @@ class App:
                     "Log in at instagram.com and retry."
                 )
                 return
-            reels = collect.collect_reels(ctx, self.username, limit=count)
+            reels = collect.collect_reels(
+                ctx,
+                self.username,
+                known=known,
+                stop_on_known=True,
+            )
 
         if not reels:
-            self.post_log("No reels found.")
+            if download:
+                self.post_log("No new reels found. Nothing to download.")
+            else:
+                self.post_log("No new reels found. Nothing to save.")
             return
 
         store.save(reels, self.username, merge=True)
-        self.post_log(f"Scraped {len(reels)} reel(s).")
+        self.post_log(f"Found {len(reels)} new reel(s).")
         payload = store.load()
         if payload:
             total = payload.get("count", len(payload.get("reels", [])))

@@ -60,6 +60,8 @@ def collect_reels(
     poll_ms: int = 1500,
     settle: int = 8,
     limit: int | None = None,
+    known: set[str] | None = None,
+    stop_on_known: bool = False,
     debug: bool = False,
 ) -> list[Reel]:
     page = ctx.new_page()
@@ -102,6 +104,7 @@ def collect_reels(
             poll_ms=poll_ms,
             settle=settle,
             stop_at=None if limit is None else limit + PINNED_BUFFER,
+            known=known if stop_on_known else None,
             debug=debug,
         )
         harvest_dom(page, discovered)
@@ -137,6 +140,9 @@ def collect_reels(
                 ts = timestamp_from_shortcode(code)
                 estimated = ts is not None
             reels.append(Reel(username, code, ts, estimated))
+
+        if stop_on_known and known:
+            reels = [reel for reel in reels if reel.shortcode not in known]
 
         if limit is not None:
             reels = reels[:limit]
@@ -292,10 +298,13 @@ def harvest_embedded(
             continue
 
 
-def harvest_dom(page: Page, discovered: dict[str, int]) -> None:
+def harvest_dom(page: Page, discovered: dict[str, int]) -> list[str]:
+    added: list[str] = []
     for code in dom_shortcodes(page):
         if code not in discovered:
             discovered[code] = len(discovered)
+            added.append(code)
+    return added
 
 
 def dom_shortcodes(page: Page) -> list[str]:
@@ -341,6 +350,19 @@ def dismiss_overlays(page: Page) -> None:
         pass
 
 
+def should_stop_on_known(
+    discovered_count: int,
+    added: list[str],
+    known: set[str] | None,
+) -> bool:
+    return (
+        known is not None
+        and discovered_count > PINNED_BUFFER
+        and bool(added)
+        and added[-1] in known
+    )
+
+
 def scroll_and_collect(
     page: Page,
     discovered: dict[str, int],
@@ -349,6 +371,7 @@ def scroll_and_collect(
     poll_ms: int,
     settle: int,
     stop_at: int | None = None,
+    known: set[str] | None = None,
     debug: bool,
 ) -> None:
     stable = 0
@@ -356,7 +379,9 @@ def scroll_and_collect(
     last_count = 0
 
     for _ in range(max_scrolls):
-        harvest_dom(page, discovered)
+        added = harvest_dom(page, discovered)
+        if should_stop_on_known(len(discovered), added, known):
+            break
         try:
             page.evaluate(
                 """() => {
@@ -376,9 +401,11 @@ def scroll_and_collect(
         except Exception:
             break
 
-        harvest_dom(page, discovered)
+        added = harvest_dom(page, discovered)
         count = len(discovered)
         if stop_at is not None and count >= stop_at:
+            break
+        if should_stop_on_known(count, added, known):
             break
         grew = count > last_count or height != last_height
         if grew:

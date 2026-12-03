@@ -101,6 +101,16 @@ def load() -> dict[str, Any] | None:
     return None
 
 
+def shortcodes(payload: dict[str, Any] | None) -> set[str]:
+    if not payload:
+        return set()
+    return {
+        record["shortcode"]
+        for record in payload.get("reels", [])
+        if isinstance(record.get("shortcode"), str)
+    }
+
+
 def _seed_path() -> Path:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return base / "seed" / LINKS_JSON
