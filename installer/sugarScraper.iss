@@ -2,7 +2,7 @@
 ; Build with build-installer.ps1 / build-installer.bat
 
 #define MyAppName "sugarScraper"
-#define MyAppVersion "0.1.3"
+#define MyAppVersion "0.1.4"
 #define MyAppPublisher "sugarScraper"
 #define MyAppExeName "sugar-gui.exe"
 
@@ -28,7 +28,10 @@ MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupLogging=yes
-VersionInfoVersion=0.1.3.0
+CloseApplications=yes
+RestartApplications=no
+UsePreviousAppDir=yes
+VersionInfoVersion=0.1.4.0
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} installer
 
@@ -55,7 +58,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\venv\Scripts\{#MyAppExeName
 Name: "{autoprograms}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\setup-env.ps1"" -AppDir ""{app}"""; StatusMsg: "Installing Python, packages and Firefox (internet required, this takes a few minutes)..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\setup-env.ps1"" -AppDir ""{app}"" -AppVersion ""{#MyAppVersion}"""; StatusMsg: "Installing Python, packages and Firefox (internet required, this takes a few minutes)..."; Flags: runhidden waituntilterminated
 Filename: "{app}\venv\Scripts\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Check: FileExists(ExpandConstant('{app}\setup-ok.txt'))
 
 [UninstallDelete]
@@ -66,6 +69,7 @@ Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\tools"
 Type: files; Name: "{app}\setup.log"
 Type: files; Name: "{app}\setup-ok.txt"
+Type: files; Name: "{app}\runtime-version.txt"
 
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);

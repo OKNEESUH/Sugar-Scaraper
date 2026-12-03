@@ -15,14 +15,22 @@ from typing import Any, Callable
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from . import browser, collect, download as downloader, firefox, store
+from . import (
+    __version__,
+    browser,
+    collect,
+    download as downloader,
+    firefox,
+    store,
+    updater,
+)
 from .cli import DEFAULT_USERNAME
 
 
 class App:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("sugarScraper")
+        self.root.title(f"sugarScraper v{__version__}")
         self.root.geometry("1040x680")
         self.root.minsize(760, 460)
 
@@ -30,10 +38,14 @@ class App:
         self.busy = False
         self.rows: list[dict[str, Any]] = []
         self.username = DEFAULT_USERNAME
+        self.update_available: updater.Release | None = None
+        self.installed = updater.is_installed()
 
         self._build()
         self.refresh()
         self.root.after(100, self._drain)
+        if self.installed:
+            self.root.after(1500, self._auto_check_updates)
 
     def _build(self) -> None:
         top = ttk.Frame(self.root, padding=(10, 10, 10, 4))
@@ -58,6 +70,14 @@ class App:
         self.sync_download_button.pack(side="left", padx=(6, 0))
         self.refresh_button = ttk.Button(top, text="Refresh", command=self.refresh)
         self.refresh_button.pack(side="left", padx=(6, 0))
+
+        self.update_button = ttk.Button(
+            top,
+            text="Check for updates",
+            command=self.on_check_updates,
+        )
+        if self.installed:
+            self.update_button.pack(side="right")
 
         table_frame = ttk.Frame(self.root, padding=(10, 0, 10, 0))
         table_frame.pack(fill="both", expand=True)
@@ -157,8 +177,13 @@ class App:
                     self.log_line(str(value))
                 elif kind == "refresh":
                     self.refresh()
+                elif kind == "update_checked":
+                    self._handle_update_check(value)
                 elif kind == "done":
                     self._set_busy(False)
+                elif kind == "quit":
+                    self.root.destroy()
+                    return
         except queue.Empty:
             pass
         self.root.after(100, self._drain)
@@ -172,6 +197,7 @@ class App:
             self.sync_download_button,
             self.refresh_button,
             self.download_button,
+            self.update_button,
         ):
             button.configure(state=state)
 
@@ -233,6 +259,93 @@ class App:
         except OSError:
             return False
         return "sessionid" in text
+
+    def on_check_updates(self) -> None:
+        if self.busy:
+            return
+        if self.update_available is not None:
+            release = self.update_available
+            if messagebox.askyesno(
+                "sugarScraper",
+                f"Install sugarScraper v{release.version} now?",
+            ):
+                self._start_update(release)
+            return
+        thread = threading.Thread(
+            target=self._check_updates,
+            args=(True,),
+            daemon=True,
+        )
+        thread.start()
+
+    def _auto_check_updates(self) -> None:
+        if self.busy:
+            return
+        thread = threading.Thread(
+            target=self._check_updates,
+            args=(False,),
+            daemon=True,
+        )
+        thread.start()
+
+    def _check_updates(self, manual: bool) -> None:
+        try:
+            release = updater.check_for_update(__version__)
+        except updater.UpdateError as exc:
+            self.queue.put(("update_checked", (manual, None, str(exc))))
+            return
+        self.queue.put(("update_checked", (manual, release, None)))
+
+    def _handle_update_check(
+        self,
+        result: tuple[bool, updater.Release | None, str | None],
+    ) -> None:
+        manual, release, error = result
+        if error is not None:
+            if manual:
+                self.log_line(error)
+            return
+        if release is None:
+            self.update_button.config(text="Check for updates")
+            if manual:
+                self.log_line(f"Already up to date (v{__version__}).")
+            return
+
+        self.update_available = release
+        self.update_button.config(text=f"Update to v{release.version}")
+        self.log_line(f"Update available: v{release.version}")
+        if self.busy:
+            return
+        if messagebox.askyesno(
+            "sugarScraper",
+            f"Version {release.version} is available.\n\nDownload and install it now?",
+        ):
+            self._start_update(release)
+
+    def _start_update(self, release: updater.Release) -> None:
+        if self.busy:
+            return
+        self._set_busy(True)
+        thread = threading.Thread(
+            target=self._update_worker,
+            args=(release,),
+            daemon=True,
+        )
+        thread.start()
+
+    def _update_worker(self, release: updater.Release) -> None:
+        try:
+            self.post_log(f"Downloading sugarScraper v{release.version}...")
+            installer = updater.download(release)
+            self.post_log("Installing update. sugarScraper will restart when it finishes.")
+            updater.launch_installer(installer)
+            self.queue.put(("quit", None))
+        except updater.UpdateError as exc:
+            self.post_log(str(exc))
+            self.post_done()
+        except Exception:
+            self.post_log(traceback.format_exc())
+            self.post_done()
 
     def on_sync(self) -> None:
         self._run(lambda: self._sync(download=False))

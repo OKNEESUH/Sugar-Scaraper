@@ -117,6 +117,21 @@ needs internet.
 Uninstall keeps `downloads\` and `%USERPROFILE%\.sugar-scraper`. The setup is not
 code-signed, so SmartScreen may ask: **More info → Run anyway**.
 
+The Windows app checks GitHub Releases on launch. When a newer release exists, it
+offers a one-click update: it downloads `sugarScraper-Setup.exe`, runs it silently,
+and reopens the app. Starting with v0.1.4, updates reuse the installed Python runtime
+and virtualenv, so they do not redownload Python or Playwright Firefox. User data in
+`%USERPROFILE%\.sugar-scraper\` and `downloads\` is never touched.
+
+Running the installer again is an upgrade, not a second install. The stable `AppId`,
+`UsePreviousAppDir=yes`, and identical shortcut names replace the existing install in
+place. Keep the default directory to avoid leaving an old copy behind. The automatic
+updater closes the app before installing; for a manual upgrade, close the app first if
+Windows reports a file in use.
+
+Automatic updates start with **v0.1.4**. Friends on v0.1.3 or older need one manual
+install of v0.1.4; every later release can update itself.
+
 ### Portable zip (fallback)
 
 The repo is self-contained apart from Python:
@@ -140,9 +155,12 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
 - **Sync + Download** does the same and downloads only the new links. If there are none,
   it reports that and downloads nothing.
 - **Download selected** downloads any rows you select (Ctrl/Shift-click for several).
+- **Check for updates** checks GitHub Releases; the app also checks automatically on
+  launch and offers to install a newer version.
 - **Open downloads folder** opens `downloads\`.
 
-`install.bat` is idempotent; run it again after updating the folder. If the GUI exits
+`install.bat` is idempotent; run it again after updating the folder. Portable copies do
+not auto-update; replace the folder, then run `install.bat` again. If the GUI exits
 immediately, run **`sugar-gui-debug.bat`** to see the traceback.
 
 `sync` and `run` merge into the archive; `sugar scrape` replaces it. The CLI is still
@@ -276,6 +294,7 @@ sugarScraper/
 │   ├── collect.py      # scrolling, response capture, date ordering
 │   ├── download.py     # yt-dlp wrapper
 │   ├── store.py        # JSON / CSV / TXT output + bundled seed fallback
+│   ├── updater.py      # GitHub release check + silent installer handoff
 │   ├── gui.py          # Tkinter desktop UI
 │   ├── assets/sugarScraper.ico
 │   ├── cli.py          # sugar login | scrape | sync | run | list | download
