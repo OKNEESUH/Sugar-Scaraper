@@ -660,6 +660,9 @@ class App:
         self._render_rows()
         self._update_preview()
 
+    def _on_select(self, _event: tk.Event | None = None) -> None:
+        self._update_preview()
+
     def _render_rows(self) -> None:
         selected_code = ""
         selection = self.tree.selection()
