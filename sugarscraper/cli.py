@@ -1,0 +1,326 @@
+"""Command line interface: sugar login | scrape | sync | run | list | download."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import browser, collect, download as downloader, firefox, store
+
+DEFAULT_USERNAME = "angelina.zhq"
+BROWSERS = ("firefox", "chromium")
+
+
+def add_scrape_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("-u", "--username", default=DEFAULT_USERNAME)
+    parser.add_argument("--browser", choices=BROWSERS, default="firefox")
+    parser.add_argument("--headless", action="store_true", help="Run the browser without a window")
+    parser.add_argument("--max-scrolls", type=int, default=600)
+    parser.add_argument("--debug", action="store_true", help="Print API/DOM harvesting details")
+
+
+def add_count_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "-n",
+        "--count",
+        type=int,
+        default=None,
+        help="How many reels to scrape (omit to be asked; Enter = 1)",
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sugar",
+        description="Collect Instagram reel links (newest first) and download them.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    login = sub.add_parser("login", help="Reuse the Instagram session from your Firefox profile")
+    login.add_argument("--browser", choices=BROWSERS, default="firefox")
+    login.add_argument(
+        "--force",
+        action="store_true",
+        help="Open the automation browser instead of importing Firefox cookies",
+    )
+    login.set_defaults(func=cmd_login)
+
+    scrape = sub.add_parser("scrape", help="Collect every reel link for a profile")
+    add_scrape_options(scrape)
+    scrape.set_defaults(func=cmd_scrape)
+
+    sync = sub.add_parser(
+        "sync",
+        help="Login, then scrape the newest reels (asks how many, default 1)",
+    )
+    add_scrape_options(sync)
+    add_count_option(sync)
+    sync.set_defaults(func=cmd_sync)
+
+    run = sub.add_parser(
+        "run",
+        help="Login, scrape the newest reels, then download them (asks how many, default 1)",
+    )
+    add_scrape_options(run)
+    add_count_option(run)
+    run.add_argument("-o", "--output", default=None, help="Output directory")
+    run.set_defaults(func=cmd_run)
+
+    listing = sub.add_parser("list", help="Show the saved links, newest first")
+    listing.add_argument("-n", "--limit", type=int, default=None)
+    listing.set_defaults(func=cmd_list)
+
+    fetch = sub.add_parser("download", help="Download one or more saved reels")
+    fetch.add_argument(
+        "selection",
+        nargs="?",
+        help="Number (1 = newest), comma list, range (1-5), 'all', or a full reel URL",
+    )
+    fetch.add_argument("-o", "--output", default=None, help="Output directory")
+    fetch.set_defaults(func=cmd_download)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+    args.func(args)
+
+
+def cmd_login(args: argparse.Namespace) -> None:
+    if not ensure_login(args.browser, force=args.force):
+        sys.exit(1)
+
+
+def cmd_scrape(args: argparse.Namespace) -> None:
+    scrape_and_save(args, limit=None, merge=False)
+
+
+def cmd_sync(args: argparse.Namespace) -> None:
+    count = resolve_count(args.count)
+    if not ensure_login(args.browser):
+        sys.exit(1)
+    scrape_and_save(args, limit=count, merge=True)
+
+
+def cmd_run(args: argparse.Namespace) -> None:
+    count = resolve_count(args.count)
+    if not ensure_login(args.browser):
+        sys.exit(1)
+
+    reels = scrape_and_save(args, limit=count, merge=True)
+    if not reels:
+        return
+
+    out_dir = Path(args.output).expanduser() if args.output else browser.DOWNLOAD_DIR
+    cookie = browser.COOKIE_FILE if browser.COOKIE_FILE.exists() else None
+    if cookie is None:
+        print("No exported cookies found; trying without a session (public reels often work).")
+
+    failures = download_many([reel.url for reel in reels], out_dir, cookie)
+    if failures:
+        print(
+            f"\n{failures}/{len(reels)} download(s) failed. "
+            "Run `sugar login` if Instagram asked for a login."
+        )
+        sys.exit(1)
+    print(f"\nDone. Downloaded {len(reels)} reel(s) to {out_dir}.")
+
+
+def ensure_login(engine: str, *, force: bool = False) -> bool:
+    browser.ensure_dirs()
+
+    if not force:
+        session = firefox.find_session()
+        if session is not None:
+            path = browser.write_netscape(session.cookies, browser.COOKIE_FILE)
+            print("Found an Instagram login in your Firefox profile:")
+            print(f"  {session.profile}")
+            if path is not None:
+                print(f"Exported {len(session.cookies)} Instagram cookies to {path}")
+            return True
+        print("No Instagram session found in Firefox; opening a login window instead.")
+
+    print(f"Using the {engine} automation profile: {browser.profile_dir(engine)}")
+    print("Log in, then return here and press Enter.")
+    with browser.browser_context(
+        headless=False,
+        engine=engine,
+        import_firefox=not force,
+    ) as ctx:
+        page = ctx.new_page()
+        page.goto("https://www.instagram.com/accounts/login/", wait_until="domcontentloaded")
+        try:
+            input("\nPress Enter once you are logged in... ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+        if browser.has_session(ctx):
+            print(f"Session saved. Cookies written to {browser.COOKIE_FILE}")
+            return True
+        print("No Instagram session cookie found. Try again, or log in to Instagram in Firefox.")
+        return False
+
+
+def scrape_and_save(
+    args: argparse.Namespace,
+    *,
+    limit: int | None,
+    merge: bool,
+) -> list[collect.Reel]:
+    browser.ensure_dirs()
+    label = "all" if limit is None else f"the newest {limit}"
+    with browser.browser_context(
+        headless=args.headless,
+        engine=args.browser,
+        import_firefox=True,
+    ) as ctx:
+        if browser.LAST_IMPORTED_PROFILE is not None:
+            print(f"Using the Instagram session from Firefox: {browser.LAST_IMPORTED_PROFILE}")
+        if not browser.has_session(ctx):
+            sys.exit(
+                "Not logged in. Log in to Instagram in Firefox and rerun, "
+                "or run `sugar login --force`."
+            )
+        print(f"Collecting {label} reel(s) for @{args.username} ... (this can take a few minutes)")
+        reels = collect.collect_reels(
+            ctx,
+            args.username,
+            max_scrolls=args.max_scrolls,
+            limit=limit,
+            debug=args.debug,
+        )
+
+    if not reels:
+        sys.exit(
+            "No reels found. The account may have none, or Instagram changed its markup. "
+            "Try the browser snippet in browser-snippet.js as a fallback."
+        )
+
+    paths = store.save(reels, args.username, merge=merge)
+    dated = sum(1 for reel in reels if reel.taken_at is not None)
+    estimated = sum(1 for reel in reels if reel.estimated)
+    print(f"\nScraped {len(reels)} reel(s)")
+    if estimated:
+        print(
+            f"Dates resolved for {dated}/{len(reels)} reels "
+            f"({estimated} estimated from shortcodes, shown with ~)."
+        )
+    else:
+        print(f"Dates resolved for {dated}/{len(reels)} reels.")
+    if merge:
+        saved = store.load()
+        if saved:
+            print(f"Archive now has {saved.get('count', len(saved.get('reels', [])))} reels.")
+    for path in paths:
+        print(f"  {path}")
+    print("\nNewest 5:")
+    print(store.format_table([reel.to_dict() for reel in reels], limit=5))
+    return reels
+
+
+def resolve_count(count: int | None) -> int:
+    if count is not None:
+        return max(1, count)
+    try:
+        raw = input("How many reels to scrape? [Enter = 1]: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 1
+    if not raw:
+        return 1
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        print("Not a number; using 1.")
+        return 1
+
+
+def cmd_list(args: argparse.Namespace) -> None:
+    payload = store.load()
+    if not payload:
+        sys.exit("Nothing saved yet. Run `sugar scrape` first.")
+    reels = payload.get("reels", [])
+    print(f"@{payload.get('username')} - {len(reels)} reels, scraped {payload.get('scraped_at')}\n")
+    print(store.format_table(reels, limit=args.limit))
+
+
+def cmd_download(args: argparse.Namespace) -> None:
+    payload = store.load()
+    if args.selection and args.selection.startswith("http"):
+        urls = [args.selection]
+    else:
+        if not payload:
+            sys.exit("Nothing saved yet. Run `sugar scrape` first.")
+        reels = payload.get("reels", [])
+        if not reels:
+            sys.exit("The saved list is empty. Run `sugar scrape` again.")
+        if args.selection:
+            urls = select(args.selection, reels)
+        else:
+            print(store.format_table(reels))
+            try:
+                raw = input("\nPick a number (Enter = 1, 'all' = everything): ").strip()
+            except (EOFError, KeyboardInterrupt):
+                sys.exit("\nCancelled.")
+            urls = select(raw or "1", reels)
+
+    out_dir = Path(args.output).expanduser() if args.output else browser.DOWNLOAD_DIR
+    cookie = browser.COOKIE_FILE if browser.COOKIE_FILE.exists() else None
+    if cookie is None:
+        print("No exported cookies found; trying without a session (public reels often work).")
+
+    failures = download_many(urls, out_dir, cookie)
+    if failures:
+        print(
+            f"\n{failures}/{len(urls)} download(s) failed. "
+            "If Instagram asked for login, run `sugar login`."
+        )
+        sys.exit(1)
+
+
+def download_many(urls: list[str], out_dir: Path, cookie: Path | None) -> int:
+    failures = 0
+    for url in urls:
+        print(f"\nDownloading {url}")
+        try:
+            path = downloader.download(url, out_dir, cookie)
+            print(f"  saved to {path}")
+        except downloader.DownloadFailed as exc:
+            failures += 1
+            print(f"  failed: {exc}")
+    return failures
+
+
+def select(selection: str, reels: list[dict]) -> list[str]:
+    value = selection.strip().lower()
+    if value in ("all", "*"):
+        return [reel["url"] for reel in reels]
+    if value in ("latest", "newest"):
+        return [reels[0]["url"]]
+
+    picked: list[int] = []
+    for token in value.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if "-" in token:
+            start, _, end = token.partition("-")
+            picked.extend(range(_index(start, reels), _index(end, reels) + 1))
+        else:
+            picked.append(_index(token, reels))
+
+    ordered = sorted(set(picked))
+    if not ordered:
+        raise SystemExit("No valid selection.")
+    return [reels[index - 1]["url"] for index in ordered]
+
+
+def _index(token: str, reels: list[dict]) -> int:
+    try:
+        index = int(token)
+    except ValueError:
+        raise SystemExit(f"Not a number: {token!r}") from None
+    if not 1 <= index <= len(reels):
+        raise SystemExit(f"Index {index} is out of range 1..{len(reels)}")
+    return index

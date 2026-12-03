@@ -1,0 +1,28 @@
+# sugarScraper Windows installer
+
+Builds a standard Inno Setup wizard with:
+
+- per-user install (no admin/UAC)
+- a Start Menu shortcut that Windows Search indexes
+- an optional desktop shortcut
+- an uninstaller
+- the app plus the bundled 556-reel seed archive
+
+## Build
+
+1. Install [Inno Setup 6.3+](https://jrsoftware.org/isdl.php) on Windows.
+2. Double-click `build-installer.bat`, or run:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1
+   ```
+
+3. The setup executable is `output\sugarScraper-Setup.exe`.
+
+The build script downloads `uv.exe` into `vendor\` if it is missing. The installer
+downloads Python 3.12, the Python packages and Playwright's Firefox at install time,
+so the target PC needs internet. Uninstall keeps `{app}\downloads` and
+`%USERPROFILE%\.sugar-scraper` (cookies and data).
+
+The setup is not code-signed, so Windows may show SmartScreen:
+**More info → Run anyway**.
