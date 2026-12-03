@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import subprocess
 import sys
@@ -179,7 +180,7 @@ def app_launch_command() -> list[str]:
     return [str(executable), "-m", "sugarscraper.gui"]
 
 
-def launch_installer(installer: Path) -> Path:
+def launch_installer(installer: Path, *, version: str = "") -> Path:
     """Start a detached helper that installs the update and relaunches this app."""
     if sys.platform != "win32":
         raise UpdateError("Automatic updates are only supported on Windows.")
@@ -189,6 +190,7 @@ def launch_installer(installer: Path) -> Path:
     command = app_launch_command()
     app_exe = command[0]
     app_args = subprocess.list2cmdline(command[1:]) if len(command) > 1 else ""
+    app_python = str(Path(sys.executable))
 
     script = Path(tempfile.gettempdir()) / f"sugarScraper-update-{installer.stem}.ps1"
     script.write_text(
@@ -197,21 +199,64 @@ def launch_installer(installer: Path) -> Path:
                 "param(",
                 "    [Parameter(Mandatory = $true)][string]$Installer,",
                 "    [string]$AppExe = '',",
-                "    [string]$AppArgs = ''",
+                "    [string]$AppArgs = '',",
+                "    [string]$AppPython = '',",
+                "    [string]$AppVersion = '',",
+                "    [int]$AppPid = 0",
                 ")",
-                "Start-Sleep -Seconds 2",
+                "$log = Join-Path $env:TEMP 'sugarScraper-update.log'",
+                "\"Update started $(Get-Date -Format o)\" | Set-Content -Path $log -Encoding UTF8",
+                "\"Installer: $Installer\" | Add-Content -Path $log -Encoding UTF8",
+                "if ($AppPid -gt 0) {",
+                "    try {",
+                "        Wait-Process -Id $AppPid -Timeout 30 -ErrorAction SilentlyContinue",
+                "    } catch { }",
+                "}",
+                "Start-Sleep -Milliseconds 800",
                 "$installerArgs = @(",
                 "    '/VERYSILENT'",
-                "    '/SUPPRESSMSGBOXES'",
                 "    '/NORESTART'",
                 "    '/CLOSEAPPLICATIONS'",
                 "    '/FORCECLOSEAPPLICATIONS'",
                 ")",
                 "$exitCode = 1",
+                "$installed = ''",
+                "$appDir = ''",
+                "if ($AppExe) {",
+                "    $appDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $AppExe))",
+                "}",
                 "try {",
                 "    $process = Start-Process -FilePath $Installer "
                 "-ArgumentList $installerArgs -Wait -PassThru",
                 "    $exitCode = $process.ExitCode",
+                "    \"Installer exit code: $exitCode\" | Add-Content -Path $log -Encoding UTF8",
+                "    if ($AppPython -and (Test-Path $AppPython)) {",
+                "        try {",
+                "            $installed = (& $AppPython -c "
+                "\"import sugarscraper; print(sugarscraper.__version__)\" "
+                "2>$null | Out-String).Trim()",
+                "        } catch { $installed = '' }",
+                "    }",
+                "    \"Installed version: $installed\" | Add-Content -Path $log -Encoding UTF8",
+                "    if ($AppVersion -and $installed -ne $AppVersion) {",
+                "        \"Update verification failed; expected $AppVersion\" "
+                "| Add-Content -Path $log -Encoding UTF8",
+                "        try {",
+                "            Add-Type -AssemblyName System.Windows.Forms",
+                "            [System.Windows.Forms.MessageBox]::Show("
+                "\"sugarScraper did not finish updating.`n`nExpected $AppVersion, "
+                "found '$installed'.`n`nSee $log`nand $appDir\\setup.log\", "
+                "'sugarScraper update', 'OK', 'Warning') | Out-Null",
+                "        } catch { }",
+                "    }",
+                "} catch {",
+                "    $_ | Out-String | Add-Content -Path $log -Encoding UTF8",
+                "    try {",
+                "        Add-Type -AssemblyName System.Windows.Forms",
+                "        [System.Windows.Forms.MessageBox]::Show("
+                "\"sugarScraper could not run the updater.`n`nSee $log\", "
+                "'sugarScraper update', 'OK', 'Error') | Out-Null",
+                "    } catch { }",
                 "} finally {",
                 "    if ($AppExe -and (Test-Path $AppExe)) {",
                 "        if ($AppArgs) {",
@@ -245,6 +290,12 @@ def launch_installer(installer: Path) -> Path:
                 app_exe,
                 "-AppArgs",
                 app_args,
+                "-AppPython",
+                app_python,
+                "-AppVersion",
+                version,
+                "-AppPid",
+                str(os.getpid()),
             ],
             close_fds=True,
             creationflags=flags,

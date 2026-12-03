@@ -1189,7 +1189,7 @@ class App:
             self.post_log(f"Downloading sugarScraper v{release.version}...")
             installer = updater.download(release)
             self.post_log("Installing update. sugarScraper will restart when it finishes.")
-            updater.launch_installer(installer)
+            updater.launch_installer(installer, version=release.version)
             self.queue.put(("quit", None))
         except updater.UpdateError as exc:
             self.post_log(str(exc))

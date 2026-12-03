@@ -153,7 +153,10 @@ updater closes the app before installing; for a manual upgrade, close the app fi
 Windows reports a file in use.
 
 Automatic updates start with **v0.1.4**. Friends on v0.1.3 or older need one manual
-install of v0.1.4; every later release can update itself.
+install of v0.1.4. Builds **v0.1.5 through v0.1.7** use the older update helper and
+should install **v0.1.8** manually once; after that, later releases update themselves.
+If an update does not finish, check `%TEMP%\sugarScraper-update.log` and the install
+directory's `setup.log`.
 
 ### Portable zip (fallback)
 
