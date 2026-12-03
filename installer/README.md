@@ -7,6 +7,7 @@ Builds a standard Inno Setup wizard with:
 - an optional desktop shortcut
 - an uninstaller
 - the app plus the bundled 556-reel seed archive
+- compressed cover-image previews fetched on demand (no images in the repo)
 
 ## Build
 
@@ -38,6 +39,6 @@ Installed copies check the latest release on launch and install it silently. The
 portable zip does not auto-update; rerun `install.bat` after replacing the folder.
 
 ```sh
-git tag -a v0.1.4 -m "sugarScraper v0.1.4"
-git push origin main v0.1.4
+git tag -a v0.1.5 -m "sugarScraper v0.1.5"
+git push origin main v0.1.5
 ```

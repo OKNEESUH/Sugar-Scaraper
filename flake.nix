@@ -16,6 +16,7 @@
             playwright
             yt-dlp
             tkinter
+            pillow
           ]);
         in
         {

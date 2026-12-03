@@ -16,6 +16,7 @@ APP_DIR = Path(os.environ.get("SUGARSCRAPER_HOME", Path.home() / ".sugar-scraper
 PROFILES_DIR = APP_DIR / "profiles"
 COOKIE_FILE = APP_DIR / "cookies.txt"
 DATA_DIR = APP_DIR / "data"
+THUMBNAIL_DIR = APP_DIR / "thumbnails"
 DOWNLOAD_DIR = Path(os.environ.get("SUGARSCRAPER_DOWNLOADS", Path.cwd() / "downloads"))
 
 _VIEWPORT = {"width": 1280, "height": 900}
@@ -25,7 +26,7 @@ LAST_IMPORTED_PROFILE: Path | None = None
 
 
 def ensure_dirs() -> None:
-    for directory in (APP_DIR, PROFILES_DIR, DATA_DIR):
+    for directory in (APP_DIR, PROFILES_DIR, DATA_DIR, THUMBNAIL_DIR):
         directory.mkdir(parents=True, exist_ok=True)
 
 

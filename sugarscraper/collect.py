@@ -15,6 +15,7 @@ from . import browser
 REEL_HREF_RE = re.compile(r"/reels?/([A-Za-z0-9_-]{5,})")
 API_HINTS = ("graphql", "/api/v1/")
 TIMESTAMP_KEYS = ("taken_at_timestamp", "taken_at", "date_gmt", "date", "created_at")
+THUMBNAIL_KEYS = ("display_url", "thumbnail_src", "thumbnail_url")
 MILLISECONDS = 10_000_000_000
 
 SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -30,19 +31,23 @@ class Reel:
     shortcode: str
     taken_at: int | None
     estimated: bool = False
+    thumbnail_url: str | None = None
 
     @property
     def url(self) -> str:
         return f"https://www.instagram.com/{self.username}/reel/{self.shortcode}/"
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "shortcode": self.shortcode,
             "url": self.url,
             "taken_at": self.taken_at,
             "posted_at": iso(self.taken_at),
             "estimated": self.estimated,
         }
+        if self.thumbnail_url:
+            payload["thumbnail_url"] = self.thumbnail_url
+        return payload
 
 
 def iso(ts: int | None) -> str | None:
@@ -141,7 +146,15 @@ def collect_reels(
             if ts is None:
                 ts = timestamp_from_shortcode(code)
                 estimated = ts is not None
-            reels.append(Reel(username, code, ts, estimated))
+            reels.append(
+                Reel(
+                    username,
+                    code,
+                    ts,
+                    estimated,
+                    thumbnail_from_meta(found.get(code)),
+                )
+            )
 
         if stop_on_known and known:
             reels = [reel for reel in reels if reel.shortcode not in known]
@@ -204,6 +217,9 @@ def absorb(
                 meta.setdefault("owner", owner)
             if product_type:
                 meta.setdefault("product_type", product_type)
+            thumb = thumbnail_from_node(node)
+            if thumb:
+                meta.setdefault("thumbnail_url", thumb)
 
             if stats is not None and stats.get("sample_times") is None:
                 stats["sample_times"] = {
@@ -248,6 +264,57 @@ def timestamp(meta: dict[str, Any] | None) -> int | None:
         return None
     value = meta.get("taken_at")
     return int(value) if isinstance(value, (int, float)) else None
+
+
+def thumbnail_from_meta(meta: dict[str, Any] | None) -> str | None:
+    if not meta:
+        return None
+    value = meta.get("thumbnail_url")
+    return value if isinstance(value, str) else None
+
+
+def thumbnail_from_node(node: dict[str, Any]) -> str | None:
+    for key in THUMBNAIL_KEYS:
+        value = node.get(key)
+        if isinstance(value, str) and value.startswith("https://"):
+            return value
+
+    for key in ("image_versions2", "image_versions"):
+        versions = node.get(key)
+        if not isinstance(versions, dict):
+            continue
+        url = _candidate_url(versions.get("candidates"), "width")
+        if url:
+            return url
+
+    url = _candidate_url(node.get("thumbnail_resources"), "config_width")
+    return url
+
+
+def _candidate_url(candidates: Any, width_key: str) -> str | None:
+    if not isinstance(candidates, list):
+        return None
+
+    usable: list[tuple[int, str]] = []
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        url = candidate.get("url") or candidate.get("src")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            continue
+        try:
+            width = int(candidate.get(width_key) or 0)
+        except (TypeError, ValueError):
+            width = 0
+        usable.append((width, url))
+
+    if not usable:
+        return None
+    usable.sort(key=lambda item: item[0] if item[0] > 0 else 10**9)
+    for width, url in usable:
+        if width >= 320:
+            return url
+    return usable[-1][1]
 
 
 def media_id_from_shortcode(code: str) -> int | None:

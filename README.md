@@ -95,6 +95,26 @@ only fetch new links. `-n/--count` is an optional cap. `run` downloads only thos
 links; if there are none, it says so and stops. `sugar scrape` still replaces the whole
 list.
 
+## Previews
+
+Cover images are deliberately not committed to the repo. During a sync the collector
+captures Instagram's image URL from the same API response it already reads, so the GUI
+downloads only that image instead of touching the video. For older or bundled links
+without a stored image URL, it falls back to yt-dlp's thumbnail-only mode:
+
+```bash
+yt-dlp --skip-download --write-thumbnail <reel-url>
+```
+
+Every cover is re-encoded with Pillow into a 48x72 list thumbnail and a preview capped
+at 360x640, both JPEG quality 72. A typical cover is tens of kilobytes, not the
+megabytes of the video. They are stored under `~/.sugar-scraper/thumbnails/`; the
+archive itself never contains image files.
+
+Use **Fetch previews** in the GUI to backfill the bundled 556-reel archive. That first
+pass can take several minutes because it downloads one small image per reel, and it is
+resumable: covers that already exist are skipped.
+
 ## Share with Windows friends
 
 ### Standard installer (recommended)
@@ -151,13 +171,20 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
   saved. Use this if Firefox has no Instagram session.
 - **Sync** walks the reels newest-first, stops at the first shortcode already in the
   archive, and merges only the new links into
-  `%USERPROFILE%\.sugar-scraper\data\links.json`.
+  `%USERPROFILE%\.sugar-scraper\data\links.json`. It also fetches compressed cover
+  images for the new reels.
 - **Sync + Download** does the same and downloads only the new links. If there are none,
   it reports that and downloads nothing.
+- **Fetch previews** backfills cover images for old or bundled reels that do not have
+  one yet. The seed archive intentionally ships without images.
 - **Download selected** downloads any rows you select (Ctrl/Shift-click for several).
 - **Check for updates** checks GitHub Releases; the app also checks automatically on
   launch and offers to install a newer version.
 - **Open downloads folder** opens `downloads\`.
+
+The right-hand preview pane shows the compressed cover for the selected reel. The
+list itself shows a 48x72 thumbnail; selecting a row loads the larger preview. Use the
+search box to filter the archive by URL, shortcode or date.
 
 `install.bat` is idempotent; run it again after updating the folder. Portable copies do
 not auto-update; replace the folder, then run `install.bat` again. If the GUI exits
@@ -179,6 +206,7 @@ On Linux/Nix, the same UI is available with `sugar-gui` or
 | `~/.sugar-scraper/profiles/firefox/` | Playwright Firefox profile |
 | `~/.sugar-scraper/profiles/chromium/` | Playwright Chromium profile (`--browser chromium`) |
 | `~/.sugar-scraper/cookies.txt` | Netscape cookie jar imported from Firefox, used by yt-dlp |
+| `~/.sugar-scraper/thumbnails/` | compressed JPEG covers, fetched on the user's machine |
 | `~/.sugar-scraper/data/links.json` | canonical newest-first list with timestamps |
 | `sugarscraper/seed/links.json` | bundled archive used until the first local save |
 | `~/.sugar-scraper/data/links.txt` | plain newest-first URL list, one per line |
@@ -292,7 +320,8 @@ sugarScraper/
 │   ├── browser.py      # Playwright profiles + cookie export
 │   ├── firefox.py      # reads cookies.sqlite from your real Firefox
 │   ├── collect.py      # scrolling, response capture, date ordering
-│   ├── download.py     # yt-dlp wrapper
+│   ├── download.py     # yt-dlp video wrapper
+│   ├── thumbs.py       # cover-only fetch + JPEG compression
 │   ├── store.py        # JSON / CSV / TXT output + bundled seed fallback
 │   ├── updater.py      # GitHub release check + silent installer handoff
 │   ├── gui.py          # Tkinter desktop UI

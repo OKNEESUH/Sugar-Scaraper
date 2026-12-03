@@ -78,8 +78,14 @@ def _merge_with_existing(
             by_code[code] = record
     for record in records:
         code = record.get("shortcode")
-        if isinstance(code, str) and code:
-            by_code[code] = record
+        if not isinstance(code, str) or not code:
+            continue
+        previous = by_code.get(code)
+        if previous and not record.get("thumbnail_url"):
+            thumb = previous.get("thumbnail_url")
+            if thumb:
+                record["thumbnail_url"] = thumb
+        by_code[code] = record
 
     merged = list(by_code.values())
     merged.sort(key=_sort_key)

@@ -1,4 +1,4 @@
-"""Tkinter desktop UI: browse the saved reels and download selected ones."""
+"""Tkinter desktop UI: browse the saved reels, preview covers, and download."""
 
 from __future__ import annotations
 
@@ -9,11 +9,15 @@ import sys
 import threading
 import time
 import traceback
+import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import messagebox, ttk
+
+from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from . import (
     __version__,
@@ -22,24 +26,65 @@ from . import (
     download as downloader,
     firefox,
     store,
+    thumbs,
     updater,
 )
 from .cli import DEFAULT_USERNAME
+
+BG = "#0E1014"
+SIDEBAR_BG = "#151820"
+CARD_BG = "#1B1F29"
+CARD_ALT = "#222734"
+LOG_BG = "#11141B"
+BORDER = "#2C3241"
+TEXT = "#F4F1EA"
+MUTED = "#9AA3B2"
+ACCENT = "#FF6B9A"
+ACCENT_HOVER = "#FF87AD"
+ACCENT_TEXT = "#1A1015"
+SUCCESS = "#6EE7B7"
+HOVER = "#2E3544"
 
 
 class App:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title(f"sugarScraper v{__version__}")
-        self.root.geometry("1040x680")
-        self.root.minsize(760, 460)
+        self.root.geometry("1180x760")
+        self.root.minsize(980, 680)
+        self.root.configure(bg=BG)
 
         self.queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.busy = False
         self.rows: list[dict[str, Any]] = []
         self.username = DEFAULT_USERNAME
         self.update_available: updater.Release | None = None
+        self.update_button: tk.Button | None = None
         self.installed = updater.is_installed()
+        self._thumb_cache: dict[str, ImageTk.PhotoImage] = {}
+        self._preview_cache: dict[str, ImageTk.PhotoImage] = {}
+        self._preview_photo: ImageTk.PhotoImage | None = None
+
+        self.font_family = self._pick_font(
+            (
+                "Segoe UI Variable",
+                "Segoe UI",
+                "SF Pro Display",
+                "Helvetica Neue",
+                "Inter",
+                "DejaVu Sans",
+            )
+        )
+        self.mono_family = self._pick_font(
+            ("Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Courier New")
+        )
+
+        self._setup_style()
+        self._small_placeholder = self._placeholder(thumbs.LIST_SIZE)
+        self._preview_box = (220, 280)
+        self._preview_placeholder = self._placeholder(self._preview_box)
+        self._preview_photo = self._preview_placeholder
+        self.search_var = tk.StringVar()
 
         self._build()
         self.refresh()
@@ -47,120 +92,762 @@ class App:
         if self.installed:
             self.root.after(1500, self._auto_check_updates)
 
+    # ------------------------------------------------------------------ styling
+
+    def _pick_font(self, candidates: tuple[str, ...]) -> str:
+        available = set(tkfont.families(self.root))
+        for family in candidates:
+            if family in available:
+                return family
+        return "TkDefaultFont"
+
+    def _setup_style(self) -> None:
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+
+        style.configure(".", font=(self.font_family, 10))
+        style.configure("TFrame", background=BG)
+        style.configure("Card.TFrame", background=CARD_BG)
+        style.configure(
+            "Reels.Treeview",
+            background=CARD_BG,
+            fieldbackground=CARD_BG,
+            foreground=TEXT,
+            rowheight=82,
+            borderwidth=0,
+            font=(self.font_family, 10),
+        )
+        style.map(
+            "Reels.Treeview",
+            background=[("selected", "#3A2431")],
+            foreground=[("selected", TEXT)],
+        )
+        style.configure(
+            "Reels.Treeview.Heading",
+            background=CARD_ALT,
+            foreground=MUTED,
+            relief="flat",
+            font=(self.font_family, 9, "bold"),
+            padding=(10, 9),
+        )
+        style.map(
+            "Reels.Treeview.Heading",
+            background=[("active", "#2A303D")],
+        )
+        style.configure(
+            "Vertical.TScrollbar",
+            background=CARD_ALT,
+            troughcolor=CARD_BG,
+            bordercolor=CARD_BG,
+            arrowcolor=MUTED,
+            relief="flat",
+        )
+        style.map(
+            "Vertical.TScrollbar",
+            background=[("active", "#3A4252")],
+        )
+
+    def _placeholder(self, size: tuple[int, int]) -> ImageTk.PhotoImage:
+        image = Image.new("RGB", size, CARD_ALT)
+        draw = ImageDraw.Draw(image)
+        width, height = size
+        draw.polygon(
+            [
+                (width * 0.43, height * 0.43),
+                (width * 0.43, height * 0.57),
+                (width * 0.58, height * 0.5),
+            ],
+            fill="#3A4252",
+        )
+        return ImageTk.PhotoImage(image)
+
+    def _button(
+        self,
+        parent: tk.Misc,
+        text: str,
+        command: Callable[[], None],
+        *,
+        kind: str = "secondary",
+        anchor: str = "w",
+    ) -> tk.Button:
+        if kind == "primary":
+            normal, hover, fg, active_fg = ACCENT, ACCENT_HOVER, ACCENT_TEXT, ACCENT_TEXT
+        elif kind == "ghost":
+            normal, hover, fg, active_fg = str(parent.cget("bg")), CARD_ALT, MUTED, TEXT
+        else:
+            normal, hover, fg, active_fg = CARD_ALT, HOVER, TEXT, TEXT
+
+        button = tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=normal,
+            fg=fg,
+            activebackground=hover,
+            activeforeground=active_fg,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=14,
+            pady=9,
+            cursor="hand2",
+            anchor=anchor,
+            font=(self.font_family, 10, "bold" if kind == "primary" else "normal"),
+        )
+        button.bind(
+            "<Enter>",
+            lambda _event, widget=button, color=hover: self._hover(widget, color),
+        )
+        button.bind(
+            "<Leave>",
+            lambda _event, widget=button, color=normal: self._hover(widget, color),
+        )
+        return button
+
+    @staticmethod
+    def _hover(button: tk.Button, color: str) -> None:
+        if str(button["state"]) != "disabled":
+            button.configure(bg=color)
+
+    @staticmethod
+    def _separator(parent: tk.Misc) -> tk.Frame:
+        return tk.Frame(parent, bg=BORDER, height=1)
+
+    # --------------------------------------------------------------------- build
+
     def _build(self) -> None:
-        top = ttk.Frame(self.root, padding=(10, 10, 10, 4))
-        top.pack(fill="x")
+        shell = tk.Frame(self.root, bg=BG)
+        shell.pack(fill="both", expand=True)
 
-        self.profile_label = ttk.Label(
-            top,
+        sidebar = tk.Frame(shell, bg=SIDEBAR_BG, width=236)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+
+        main = tk.Frame(shell, bg=BG)
+        main.pack(side="left", fill="both", expand=True)
+        main.grid_rowconfigure(1, weight=1)
+        main.grid_columnconfigure(0, weight=1)
+
+        self._build_sidebar(sidebar)
+        self._build_main(main)
+
+    def _build_sidebar(self, sidebar: tk.Frame) -> None:
+        inner = tk.Frame(sidebar, bg=SIDEBAR_BG)
+        inner.pack(fill="both", expand=True, padx=18, pady=20)
+
+        brand = tk.Frame(inner, bg=SIDEBAR_BG)
+        brand.pack(fill="x")
+        tk.Label(
+            brand,
+            text="sugar",
+            bg=SIDEBAR_BG,
+            fg=ACCENT,
+            font=(self.font_family, 20, "bold"),
+        ).pack(side="left")
+        tk.Label(
+            brand,
+            text="Scraper",
+            bg=SIDEBAR_BG,
+            fg=TEXT,
+            font=(self.font_family, 20, "bold"),
+        ).pack(side="left")
+        tk.Label(
+            inner,
+            text="reel archive, minus the noise",
+            bg=SIDEBAR_BG,
+            fg=MUTED,
+            font=(self.font_family, 9),
+            anchor="w",
+        ).pack(fill="x", pady=(2, 0))
+
+        profile = tk.Frame(
+            inner,
+            bg=CARD_ALT,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        profile.pack(fill="x", pady=(20, 18))
+        tk.Label(
+            profile,
+            text="●",
+            bg=CARD_ALT,
+            fg=SUCCESS,
+            font=(self.font_family, 9),
+        ).pack(side="left", padx=(10, 6), pady=8)
+        self.profile_label = tk.Label(
+            profile,
             text=f"@{self.username}",
-            font=("TkDefaultFont", 12, "bold"),
+            bg=CARD_ALT,
+            fg=TEXT,
+            font=(self.font_family, 10, "bold"),
         )
-        self.profile_label.pack(side="left")
+        self.profile_label.pack(side="left", pady=8)
 
-        self.login_button = ttk.Button(top, text="Login", command=self.on_login)
-        self.login_button.pack(side="left", padx=(10, 0))
-        self.sync_button = ttk.Button(top, text="Sync", command=self.on_sync)
-        self.sync_button.pack(side="left", padx=(6, 0))
-        self.sync_download_button = ttk.Button(
-            top,
-            text="Sync + Download",
-            command=self.on_sync_download,
-        )
-        self.sync_download_button.pack(side="left", padx=(6, 0))
-        self.refresh_button = ttk.Button(top, text="Refresh", command=self.refresh)
-        self.refresh_button.pack(side="left", padx=(6, 0))
+        self._separator(inner).pack(fill="x", pady=(0, 14))
+        tk.Label(
+            inner,
+            text="ACTIONS",
+            bg=SIDEBAR_BG,
+            fg=MUTED,
+            font=(self.font_family, 8, "bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
 
-        self.update_button = ttk.Button(
-            top,
-            text="Check for updates",
-            command=self.on_check_updates,
+        self.sync_download_button = self._button(
+            inner,
+            "Sync + Download",
+            self.on_sync_download,
+            kind="primary",
         )
+        self.sync_download_button.pack(fill="x", pady=(0, 6))
+
+        self.sync_button = self._button(inner, "Sync new reels", self.on_sync)
+        self.sync_button.pack(fill="x", pady=(0, 6))
+
+        self.login_button = self._button(
+            inner,
+            "Login / refresh session",
+            self.on_login,
+        )
+        self.login_button.pack(fill="x", pady=(0, 6))
+
+        self.fetch_previews_button = self._button(
+            inner,
+            "Fetch previews",
+            self.on_fetch_previews,
+        )
+        self.fetch_previews_button.pack(fill="x", pady=(0, 6))
+
+        self.open_downloads_button = self._button(
+            inner,
+            "Open downloads",
+            self.open_downloads,
+        )
+        self.open_downloads_button.pack(fill="x", pady=(0, 6))
+
+        tk.Frame(inner, bg=SIDEBAR_BG).pack(fill="both", expand=True)
+
         if self.installed:
-            self.update_button.pack(side="right")
+            self.update_button = self._button(
+                inner,
+                "Check for updates",
+                self.on_check_updates,
+            )
+            self.update_button.pack(fill="x", pady=(0, 8))
 
-        table_frame = ttk.Frame(self.root, padding=(10, 0, 10, 0))
-        table_frame.pack(fill="both", expand=True)
+        tk.Label(
+            inner,
+            text=f"v{__version__}",
+            bg=SIDEBAR_BG,
+            fg="#687080",
+            font=(self.font_family, 8),
+            anchor="w",
+        ).pack(fill="x")
 
-        columns = ("index", "posted", "url")
-        self.tree = ttk.Treeview(
-            table_frame,
-            columns=columns,
-            show="headings",
-            selectmode="extended",
+    def _build_main(self, main: tk.Frame) -> None:
+        header = tk.Frame(main, bg=BG)
+        header.grid(row=0, column=0, sticky="ew", padx=24, pady=(20, 12))
+        header.grid_columnconfigure(0, weight=1)
+
+        title_block = tk.Frame(header, bg=BG)
+        title_block.grid(row=0, column=0, sticky="w")
+        tk.Label(
+            title_block,
+            text="Reels",
+            bg=BG,
+            fg=TEXT,
+            font=(self.font_family, 24, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        self.status_label = tk.Label(
+            title_block,
+            text="",
+            bg=BG,
+            fg=MUTED,
+            font=(self.font_family, 10),
+            anchor="w",
         )
+        self.status_label.pack(anchor="w", pady=(1, 0))
+
+        right = tk.Frame(header, bg=BG)
+        right.grid(row=0, column=1, sticky="e")
+
+        search = tk.Frame(
+            right,
+            bg=CARD_BG,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        search.pack(side="left", pady=(4, 0))
+        tk.Label(
+            search,
+            text="Search",
+            bg=CARD_BG,
+            fg=MUTED,
+            font=(self.font_family, 9),
+        ).pack(side="left", padx=(10, 4))
+        self.search_entry = tk.Entry(
+            search,
+            textvariable=self.search_var,
+            bg=CARD_BG,
+            fg=TEXT,
+            insertbackground=ACCENT,
+            relief="flat",
+            bd=0,
+            width=22,
+            font=(self.font_family, 10),
+        )
+        self.search_entry.pack(side="left", padx=(0, 10), pady=7)
+        self.search_var.trace_add("write", lambda *_args: self._on_search())
+
+        self.refresh_button = self._button(
+            right,
+            "Refresh",
+            self.refresh,
+            kind="ghost",
+            anchor="center",
+        )
+        self.refresh_button.pack(side="left", padx=(10, 0), pady=(4, 0))
+
+        content = tk.Frame(main, bg=BG)
+        content.grid(row=1, column=0, sticky="nsew", padx=24, pady=(0, 10))
+        content.grid_columnconfigure(0, weight=1)
+        content.grid_columnconfigure(1, minsize=310)
+        content.grid_rowconfigure(0, weight=1)
+
+        self._build_list_card(content)
+        self._build_preview_card(content)
+        self._build_log(main)
+
+    def _build_list_card(self, parent: tk.Frame) -> None:
+        card = tk.Frame(
+            parent,
+            bg=CARD_BG,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        card.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+
+        top = tk.Frame(card, bg=CARD_BG)
+        top.pack(fill="x", padx=16, pady=(12, 9))
+        tk.Label(
+            top,
+            text="NEWEST FIRST",
+            bg=CARD_BG,
+            fg=MUTED,
+            font=(self.font_family, 8, "bold"),
+        ).pack(side="left")
+        self.list_hint = tk.Label(
+            top,
+            text="",
+            bg=CARD_BG,
+            fg="#687080",
+            font=(self.font_family, 8),
+        )
+        self.list_hint.pack(side="right")
+
+        self._separator(card).pack(fill="x")
+
+        tree_frame = tk.Frame(card, bg=CARD_BG)
+        tree_frame.pack(fill="both", expand=True, padx=1, pady=(1, 1))
+
+        self.tree = ttk.Treeview(
+            tree_frame,
+            columns=("index", "posted", "url"),
+            show="tree headings",
+            selectmode="extended",
+            style="Reels.Treeview",
+        )
+        self.tree.heading("#0", text="")
+        self.tree.column("#0", width=78, minwidth=78, stretch=False, anchor="center")
         self.tree.heading("index", text="#")
-        self.tree.column("index", width=55, anchor="e", stretch=False)
+        self.tree.column("index", width=50, stretch=False, anchor="e")
         self.tree.heading("posted", text="Posted (UTC)")
-        self.tree.column("posted", width=170, anchor="w", stretch=False)
+        self.tree.column("posted", width=145, stretch=False, anchor="w")
         self.tree.heading("url", text="URL")
         self.tree.column("url", anchor="w", stretch=True)
         self.tree.pack(side="left", fill="both", expand=True)
+        self.tree.tag_configure("odd", background=CARD_BG)
+        self.tree.tag_configure("even", background=CARD_ALT)
 
-        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
+        scrollbar = ttk.Scrollbar(
+            tree_frame,
+            orient="vertical",
+            command=self.tree.yview,
+            style="Vertical.TScrollbar",
+        )
         scrollbar.pack(side="right", fill="y")
         self.tree.configure(yscrollcommand=scrollbar.set)
+        self.tree.bind("<<TreeviewSelect>>", self._on_select)
         self.tree.bind("<Double-1>", self.on_double_click)
 
-        bottom = ttk.Frame(self.root, padding=(10, 8, 10, 4))
-        bottom.pack(fill="x")
-        self.download_button = ttk.Button(
-            bottom,
-            text="Download selected",
-            command=self.on_download,
+        self.empty_label = tk.Label(
+            tree_frame,
+            text="",
+            bg=CARD_BG,
+            fg=MUTED,
+            justify="center",
+            font=(self.font_family, 11),
         )
-        self.download_button.pack(side="left")
-        ttk.Button(
-            bottom,
-            text="Open downloads folder",
-            command=self.open_downloads,
-        ).pack(side="left", padx=(6, 0))
-        self.status_label = ttk.Label(bottom, text="")
-        self.status_label.pack(side="right")
 
-        log_frame = ttk.LabelFrame(self.root, text="Log", padding=6)
-        log_frame.pack(fill="both", expand=False, padx=10, pady=(0, 10))
-        self.log = tk.Text(log_frame, height=8, wrap="word", state="disabled")
-        self.log.pack(side="left", fill="both", expand=True)
-        log_scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
-        log_scroll.pack(side="right", fill="y")
-        self.log.configure(yscrollcommand=log_scroll.set)
+    def _build_preview_card(self, parent: tk.Frame) -> None:
+        card = tk.Frame(
+            parent,
+            bg=CARD_BG,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        card.grid(row=0, column=1, sticky="nsew")
+
+        inner = tk.Frame(card, bg=CARD_BG)
+        inner.pack(fill="both", expand=True, padx=18, pady=16)
+
+        tk.Label(
+            inner,
+            text="PREVIEW",
+            bg=CARD_BG,
+            fg=MUTED,
+            font=(self.font_family, 8, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+
+        self.preview_image_label = tk.Label(
+            inner,
+            bg=CARD_ALT,
+            bd=0,
+            image=self._preview_placeholder,
+        )
+        self.preview_image_label.pack(pady=(10, 14))
+
+        self.preview_date = tk.Label(
+            inner,
+            text="No reel selected",
+            bg=CARD_BG,
+            fg=TEXT,
+            font=(self.font_family, 13, "bold"),
+            justify="left",
+            anchor="w",
+            wraplength=260,
+        )
+        self.preview_date.pack(fill="x")
+
+        self.preview_note = tk.Label(
+            inner,
+            text="Select a reel to see its cover image.",
+            bg=CARD_BG,
+            fg=MUTED,
+            font=(self.font_family, 9),
+            justify="left",
+            anchor="w",
+            wraplength=260,
+        )
+        self.preview_note.pack(fill="x", pady=(4, 8))
+
+        self.preview_url = tk.Label(
+            inner,
+            text="",
+            bg=CARD_BG,
+            fg="#687080",
+            font=(self.font_family, 8),
+            justify="left",
+            anchor="w",
+            wraplength=260,
+        )
+        self.preview_url.pack(fill="x")
+
+        buttons = tk.Frame(inner, bg=CARD_BG)
+        buttons.pack(fill="x", pady=(14, 0))
+
+        self.download_button = self._button(
+            buttons,
+            "Download selected",
+            self.on_download,
+            kind="primary",
+            anchor="center",
+        )
+        self.download_button.pack(fill="x", pady=(0, 6))
+        self.download_button.configure(state="disabled")
+
+        self.preview_fetch_button = self._button(
+            buttons,
+            "Fetch preview",
+            self.on_fetch_selected_preview,
+            anchor="center",
+        )
+        self.preview_fetch_button.pack(fill="x", pady=(0, 6))
+        self.preview_fetch_button.configure(state="disabled")
+
+        self.open_button = self._button(
+            buttons,
+            "Open on Instagram",
+            self.on_open_reel,
+            kind="ghost",
+            anchor="center",
+        )
+        self.open_button.pack(fill="x")
+        self.open_button.configure(state="disabled")
+
+        inner.bind("<Configure>", self._on_preview_resize)
+
+    def _build_log(self, main: tk.Frame) -> None:
+        card = tk.Frame(
+            main,
+            bg=CARD_BG,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        card.grid(row=2, column=0, sticky="ew", padx=24, pady=(0, 18))
+
+        head = tk.Frame(card, bg=CARD_BG)
+        head.pack(fill="x", padx=16, pady=(10, 6))
+        tk.Label(
+            head,
+            text="ACTIVITY",
+            bg=CARD_BG,
+            fg=MUTED,
+            font=(self.font_family, 8, "bold"),
+        ).pack(side="left")
+        clear = self._button(
+            head,
+            "Clear",
+            self.clear_log,
+            kind="ghost",
+            anchor="center",
+        )
+        clear.configure(padx=8, pady=2, font=(self.font_family, 8))
+        clear.pack(side="right")
+
+        self._separator(card).pack(fill="x")
+        self.log = tk.Text(
+            card,
+            height=5,
+            bg=LOG_BG,
+            fg=MUTED,
+            insertbackground=ACCENT,
+            relief="flat",
+            bd=0,
+            padx=14,
+            pady=8,
+            wrap="word",
+            state="disabled",
+            font=(self.mono_family, 9),
+        )
+        self.log.pack(fill="x", padx=1, pady=(1, 1))
+
+    # --------------------------------------------------------------------- data
 
     def refresh(self) -> None:
+        self._thumb_cache.clear()
+        self._preview_cache.clear()
         payload = store.load()
         if not payload:
             self.rows = []
-            self.tree.delete(*self.tree.get_children())
-            self.status_label.config(text="0 reels")
+            self._render_rows()
+            self._update_preview()
             self.log_line("No links saved yet. Use Sync or `sugar scrape` first.")
             return
 
         self.username = payload.get("username") or self.username
         self.profile_label.config(text=f"@{self.username}")
         self.rows = payload.get("reels", [])
+        self._render_rows()
+        self._update_preview()
+
+    def _on_search(self) -> None:
+        self._render_rows()
+        self._update_preview()
+
+    def _render_rows(self) -> None:
+        selected_code = ""
+        selection = self.tree.selection()
+        if selection:
+            try:
+                selected_code = str(self.rows[int(selection[0])].get("shortcode") or "")
+            except (IndexError, ValueError):
+                selected_code = ""
 
         self.tree.delete(*self.tree.get_children())
+        query = self.search_var.get().strip().lower()
+        shown = 0
         for index, record in enumerate(self.rows):
-            posted = record.get("posted_at")
-            if posted:
-                posted = posted.replace("T", " ").replace("Z", "")[:16]
-                if record.get("estimated"):
-                    posted = f"~{posted}"
-            else:
-                posted = "unknown"
+            haystack = " ".join(
+                str(record.get(key) or "")
+                for key in ("url", "posted_at", "shortcode")
+            ).lower()
+            if query and query not in haystack:
+                continue
+            tag = "odd" if shown % 2 == 0 else "even"
             self.tree.insert(
                 "",
                 "end",
                 iid=str(index),
-                values=(index + 1, posted, record.get("url", "")),
+                image=self._thumb_for(record),
+                values=(index + 1, self._format_posted(record), record.get("url", "")),
+                tags=(tag,),
             )
+            shown += 1
 
-        self.status_label.config(text=f"{len(self.rows)} reels")
+        if selected_code:
+            for iid in self.tree.get_children():
+                try:
+                    record = self.rows[int(iid)]
+                except (IndexError, ValueError):
+                    continue
+                if str(record.get("shortcode") or "") == selected_code:
+                    self.tree.selection_set(iid)
+                    self.tree.focus(iid)
+                    self.tree.see(iid)
+                    break
+        else:
+            existing = self.tree.selection()
+            if existing:
+                self.tree.selection_remove(*existing)
+
+        if shown == 0:
+            self.empty_label.config(
+                text=(
+                    "No reels match your search."
+                    if self.rows
+                    else "No reels yet.\nUse Sync to build the archive."
+                )
+            )
+            self.empty_label.place(relx=0.5, rely=0.45, anchor="center")
+        else:
+            self.empty_label.place_forget()
+
+        if query:
+            self.status_label.config(text=f"{shown} of {len(self.rows)} reels")
+            self.list_hint.config(text=f"{shown} shown")
+        else:
+            self.status_label.config(text=f"{len(self.rows)} reels")
+            self.list_hint.config(text="")
+        self._update_action_states()
+
+    @staticmethod
+    def _format_posted(record: dict[str, Any]) -> str:
+        posted = record.get("posted_at")
+        if not posted:
+            return "Unknown date"
+        value = str(posted).replace("T", " ").replace("Z", "")[:16]
+        return f"~{value}" if record.get("estimated") else value
+
+    def _thumb_for(self, record: dict[str, Any]) -> ImageTk.PhotoImage:
+        code = str(record.get("shortcode") or "")
+        cached = self._thumb_cache.get(code)
+        if cached is not None:
+            return cached
+
+        photo = self._small_placeholder
+        try:
+            thumbs.ensure_small(code)
+            path = thumbs.list_path(code)
+            if path.is_file():
+                with Image.open(path) as image:
+                    photo = ImageTk.PhotoImage(image.convert("RGB"))
+        except Exception:
+            photo = self._small_placeholder
+        self._thumb_cache[code] = photo
+        return photo
+
+    def _preview_for(self, record: dict[str, Any]) -> ImageTk.PhotoImage:
+        code = str(record.get("shortcode") or "")
+        cached = self._preview_cache.get(code)
+        if cached is not None:
+            return cached
+
+        photo = self._preview_placeholder
+        try:
+            path = thumbs.preview_path(code)
+            if path.is_file():
+                canvas = Image.new("RGB", self._preview_box, CARD_ALT)
+                with Image.open(path) as image:
+                    image = ImageOps.exif_transpose(image).convert("RGB")
+                    image.thumbnail(self._preview_box, Image.Resampling.LANCZOS)
+                    x = (canvas.width - image.width) // 2
+                    y = (canvas.height - image.height) // 2
+                    canvas.paste(image, (x, y))
+                photo = ImageTk.PhotoImage(canvas)
+        except Exception:
+            photo = self._preview_placeholder
+        self._preview_cache[code] = photo
+        return photo
+
+    def _on_preview_resize(self, event: tk.Event) -> None:
+        width = max(120, min(thumbs.PREVIEW_BOX[0], event.width - 36))
+        height = max(140, min(thumbs.PREVIEW_BOX[1], event.height - 260))
+        box = (int(width), int(height))
+        if abs(box[0] - self._preview_box[0]) < 8 and abs(box[1] - self._preview_box[1]) < 8:
+            return
+        self._preview_box = box
+        self._preview_placeholder = self._placeholder(box)
+        self._preview_cache.clear()
+        self._update_preview()
+
+    def _update_preview(self) -> None:
+        selection = self.tree.selection()
+        if not selection:
+            self._preview_photo = self._preview_placeholder
+            self.preview_image_label.configure(image=self._preview_photo)
+            self.preview_date.config(text="No reel selected")
+            self.preview_note.config(text="Select a reel to see its cover image.")
+            self.preview_url.config(text="")
+            self.preview_fetch_button.configure(text="Fetch preview")
+            self._update_action_states()
+            return
+
+        record = self.rows[int(selection[0])]
+        code = str(record.get("shortcode") or "")
+        self._preview_photo = self._preview_for(record)
+        self.preview_image_label.configure(image=self._preview_photo)
+        self.preview_date.config(text=self._format_posted(record))
+        self.preview_url.config(text=str(record.get("url") or ""))
+        has_preview = thumbs.has(code)
+        if len(selection) > 1:
+            note = f"{len(selection)} selected; showing the first."
+        elif has_preview:
+            note = "Compressed cover image from Instagram."
+        else:
+            note = "No cover saved yet. Use Fetch previews."
+        self.preview_note.config(text=note)
+        self.preview_fetch_button.configure(
+            text="Preview saved" if has_preview else "Fetch preview"
+        )
+        self._update_action_states()
+
+    def _update_action_states(self) -> None:
+        if self.busy:
+            return
+        selection = self.tree.selection()
+        has_selection = bool(selection)
+        state = "normal" if has_selection else "disabled"
+        self.download_button.configure(state=state)
+        self.open_button.configure(state=state)
+
+        selected_has_preview = False
+        if selection:
+            try:
+                code = str(self.rows[int(selection[0])].get("shortcode") or "")
+                selected_has_preview = thumbs.has(code)
+            except (IndexError, ValueError):
+                selected_has_preview = False
+        self.preview_fetch_button.configure(
+            state="disabled" if selected_has_preview or not has_selection else "normal"
+        )
+
+    # ------------------------------------------------------------------- logging
 
     def log_line(self, text: str) -> None:
         self.log.configure(state="normal")
-        self.log.insert("end", text.rstrip() + "\n")
+        self.log.insert("end", f"{time.strftime('%H:%M:%S')}  {text.rstrip()}\n")
         self.log.see("end")
+        self.log.configure(state="disabled")
+
+    def clear_log(self) -> None:
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
 
     def post_log(self, text: str) -> None:
@@ -188,18 +875,31 @@ class App:
             pass
         self.root.after(100, self._drain)
 
-    def _set_busy(self, busy: bool) -> None:
-        self.busy = busy
-        state = "disabled" if busy else "normal"
-        for button in (
+    # --------------------------------------------------------------- task runner
+
+    def _buttons(self) -> list[tk.Button]:
+        buttons = [
             self.login_button,
             self.sync_button,
             self.sync_download_button,
             self.refresh_button,
+            self.fetch_previews_button,
+            self.open_downloads_button,
             self.download_button,
-            self.update_button,
-        ):
+            self.preview_fetch_button,
+            self.open_button,
+        ]
+        if self.update_button is not None:
+            buttons.append(self.update_button)
+        return buttons
+
+    def _set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        state = "disabled" if busy else "normal"
+        for button in self._buttons():
             button.configure(state=state)
+        if not busy:
+            self._update_action_states()
 
     def _run(self, worker: Callable[[], None]) -> None:
         if self.busy:
@@ -216,49 +916,7 @@ class App:
         finally:
             self.post_done()
 
-    def on_login(self) -> None:
-        self._run(self._login)
-
-    def _login(self) -> None:
-        browser.ensure_dirs()
-        self.post_log(
-            "Opening a login window. Log in to Instagram there; this waits up to 5 minutes."
-        )
-        with browser.browser_context(
-            headless=False,
-            engine="firefox",
-            import_firefox=True,
-        ) as ctx:
-            if browser.has_session(ctx):
-                self.post_log("Already logged in. Session saved.")
-                return
-            page = browser.open_page(ctx)
-            page.goto(
-                "https://www.instagram.com/accounts/login/",
-                wait_until="domcontentloaded",
-            )
-            for _ in range(300):
-                try:
-                    if browser.has_session(ctx):
-                        self.post_log("Logged in. Session saved.")
-                        return
-                except Exception:
-                    self.post_log("The login window was closed.")
-                    return
-                time.sleep(1)
-            self.post_log("Timed out waiting for login.")
-
-    def _has_any_session(self) -> bool:
-        try:
-            if firefox.find_session() is not None:
-                return True
-        except Exception:
-            pass
-        try:
-            text = browser.COOKIE_FILE.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            return False
-        return "sessionid" in text
+    # ------------------------------------------------------------------- updates
 
     def on_check_updates(self) -> None:
         if self.busy:
@@ -306,13 +964,15 @@ class App:
                 self.log_line(error)
             return
         if release is None:
-            self.update_button.config(text="Check for updates")
+            if self.update_button is not None:
+                self.update_button.config(text="Check for updates")
             if manual:
                 self.log_line(f"Already up to date (v{__version__}).")
             return
 
         self.update_available = release
-        self.update_button.config(text=f"Update to v{release.version}")
+        if self.update_button is not None:
+            self.update_button.config(text=f"Update to v{release.version}")
         self.log_line(f"Update available: v{release.version}")
         if self.busy:
             return
@@ -346,6 +1006,54 @@ class App:
         except Exception:
             self.post_log(traceback.format_exc())
             self.post_done()
+
+    # -------------------------------------------------------------------- login
+
+    def on_login(self) -> None:
+        self._run(self._login)
+
+    def _login(self) -> None:
+        browser.ensure_dirs()
+        self.post_log(
+            "Opening a login window. Log in to Instagram there; this waits up to 5 minutes."
+        )
+        with browser.browser_context(
+            headless=False,
+            engine="firefox",
+            import_firefox=True,
+        ) as ctx:
+            if browser.has_session(ctx):
+                self.post_log("Already logged in. Session saved.")
+                return
+            page = browser.open_page(ctx)
+            page.goto(
+                "https://www.instagram.com/accounts/login/",
+                wait_until="domcontentloaded",
+            )
+            for _ in range(300):
+                try:
+                    if browser.has_session(ctx):
+                        self.post_log("Logged in. Session saved.")
+                        return
+                except Exception:
+                    self.post_log("The login window was closed.")
+                    return
+                time.sleep(1)
+            self.post_log("Timed out waiting for login.")
+
+    def _has_any_session(self) -> bool:
+        try:
+            if firefox.find_session() is not None:
+                return True
+        except Exception:
+            pass
+        try:
+            text = browser.COOKIE_FILE.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return False
+        return "sessionid" in text
+
+    # --------------------------------------------------------------------- sync
 
     def on_sync(self) -> None:
         self._run(lambda: self._sync(download=False))
@@ -393,6 +1101,7 @@ class App:
             return
 
         store.save(reels, self.username, merge=True)
+        records = [reel.to_dict() for reel in reels]
         self.post_log(f"Found {len(reels)} new reel(s).")
         payload = store.load()
         if payload:
@@ -401,7 +1110,114 @@ class App:
         self.queue.put(("refresh", None))
 
         if download:
-            self._download_records(reels)
+            self._download_records(records)
+        self._fetch_thumbnail_records(records)
+
+    # --------------------------------------------------------------- thumbnails
+
+    def _missing_previews(self) -> list[dict[str, Any]]:
+        missing: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for record in self.rows:
+            code = record.get("shortcode")
+            if not isinstance(code, str) or not code or code in seen:
+                continue
+            seen.add(code)
+            if not thumbs.has(code):
+                missing.append(record)
+        return missing
+
+    def on_fetch_previews(self) -> None:
+        if self.busy:
+            return
+        missing = self._missing_previews()
+        if not missing:
+            self.log_line("All previews are already saved.")
+            return
+        if len(missing) > 20 and not messagebox.askyesno(
+            "Fetch previews",
+            f"{len(missing)} cover images are missing.\n\n"
+            "Only compressed cover images are downloaded, but this can take "
+            "several minutes for the bundled archive. Continue?",
+        ):
+            return
+        self._run(lambda: self._fetch_thumbnail_records(missing))
+
+    def on_fetch_selected_preview(self) -> None:
+        selection = self.tree.selection()
+        if not selection:
+            return
+        record = self.rows[int(selection[0])]
+        self._run(lambda: self._fetch_thumbnail_records([record]))
+
+    def _fetch_thumbnail_records(self, records: list[dict[str, Any]]) -> None:
+        todo: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for record in records:
+            code = record.get("shortcode")
+            if not isinstance(code, str) or not code or code in seen:
+                continue
+            seen.add(code)
+            if not thumbs.has(code):
+                todo.append(record)
+
+        if not todo:
+            return
+
+        cookie = self._cookie_file()
+        if cookie is None:
+            self.post_log("No Instagram cookies found; trying anonymous cover downloads.")
+        total = len(todo)
+        self.post_log(f"Downloading {total} compressed cover image(s)...")
+
+        work: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        for record in todo:
+            work.put(record)
+        workers = min(4, total)
+        for _ in range(workers):
+            work.put(None)
+
+        lock = threading.Lock()
+        stats = {"done": 0, "ok": 0, "failed": 0}
+
+        def worker() -> None:
+            while True:
+                record = work.get()
+                if record is None:
+                    return
+                code = str(record.get("shortcode") or "")
+                try:
+                    thumbs.fetch(record, cookie)
+                    with lock:
+                        stats["ok"] += 1
+                except thumbs.ThumbnailFailed as exc:
+                    self.post_log(f"  {code}: {exc}")
+                    with lock:
+                        stats["failed"] += 1
+                except Exception as exc:
+                    self.post_log(f"  {code}: {exc}")
+                    with lock:
+                        stats["failed"] += 1
+
+                with lock:
+                    stats["done"] += 1
+                    done = stats["done"]
+                if done == total or done % 10 == 0:
+                    self.post_log(f"  processed {done}/{total}")
+
+        threads = [
+            threading.Thread(target=worker, daemon=True)
+            for _ in range(workers)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.post_log(f"Previews ready: {stats['ok']}/{total}.")
+        self.queue.put(("refresh", None))
+
+    # ---------------------------------------------------------------- downloads
 
     def on_download(self) -> None:
         selected = [self.rows[int(iid)] for iid in self.tree.selection()]
@@ -412,6 +1228,14 @@ class App:
 
     def on_double_click(self, _event: tk.Event) -> None:
         self.on_download()
+
+    def on_open_reel(self) -> None:
+        selection = self.tree.selection()
+        if not selection:
+            return
+        url = self.rows[int(selection[0])].get("url")
+        if url:
+            webbrowser.open(str(url))
 
     def _download_records(self, records: list[dict[str, Any]]) -> None:
         out_dir = browser.DOWNLOAD_DIR
@@ -429,7 +1253,7 @@ class App:
                 continue
             self.post_log(f"Downloading {url}")
             try:
-                path = downloader.download(url, out_dir, cookie)
+                path = downloader.download(str(url), out_dir, cookie)
                 self.post_log(f"  saved to {path}")
             except downloader.DownloadFailed as exc:
                 failures += 1
@@ -463,6 +1287,28 @@ class App:
             messagebox.showerror("sugarScraper", f"Could not open {path}: {exc}")
 
 
+def _enable_dark_title_bar(root: tk.Tk) -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        value = ctypes.c_int(1)
+        for attribute in (20, 19):
+            result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                ctypes.byref(value),
+                ctypes.sizeof(value),
+            )
+            if result == 0:
+                break
+    except Exception:
+        pass
+
+
 def main() -> None:
     if sys.platform == "win32":
         try:
@@ -479,6 +1325,7 @@ def main() -> None:
             root.iconbitmap(default=str(icon))
         except Exception:
             pass
+        _enable_dark_title_bar(root)
     App(root)
     root.mainloop()
 
