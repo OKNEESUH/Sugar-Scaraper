@@ -2,7 +2,7 @@
 ; Build with build-installer.ps1 / build-installer.bat
 
 #define MyAppName "sugarScraper"
-#define MyAppVersion "0.1.2"
+#define MyAppVersion "0.1.3"
 #define MyAppPublisher "sugarScraper"
 #define MyAppExeName "sugar-gui.exe"
 
@@ -28,7 +28,7 @@ MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupLogging=yes
-VersionInfoVersion=0.1.2.0
+VersionInfoVersion=0.1.3.0
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} installer
 

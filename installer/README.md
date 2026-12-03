@@ -26,3 +26,14 @@ Playwright's Firefox, so the target PC needs internet. Uninstall keeps
 If setup fails, open `setup.log` in the install directory; it records the exact
 failing command. The setup is not code-signed, so Windows may show SmartScreen:
 **More info → Run anyway**.
+
+## Release automation
+
+Pushing a tag matching `v*` runs the **Build Windows installer** workflow. It
+builds `sugarScraper-Setup.exe`, uploads it as an Actions artifact, and attaches
+it to the matching GitHub release (creating the release if needed).
+
+```sh
+git tag -a v0.1.3 -m "sugarScraper v0.1.3"
+git push origin main v0.1.3
+```
