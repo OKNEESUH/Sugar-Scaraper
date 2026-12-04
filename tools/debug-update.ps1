@@ -50,9 +50,11 @@ Add-Line ("temp: " + $env:TEMP)
 Add-Section "Install layout"
 $appDir = Join-Path $env:LOCALAPPDATA "Programs\sugarScraper"
 if (-not (Test-Path $appDir)) {
-    $here = Split-Path -Parent $PSCommandPath
-    if (Test-Path (Join-Path $here "venv")) {
-        $appDir = Split-Path -Parent $here
+    if ($PSCommandPath) {
+        $here = Split-Path -Parent $PSCommandPath
+        if (Test-Path (Join-Path $here "venv")) {
+            $appDir = Split-Path -Parent $here
+        }
     }
 }
 Add-Line ("install dir: " + $appDir)
