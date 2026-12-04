@@ -46,12 +46,15 @@ ACCENT_HOVER = "#FF87AD"
 ACCENT_TEXT = "#1A1015"
 SUCCESS = "#6EE7B7"
 HOVER = "#2E3544"
+SELECT_BG = "#4E2C3C"
+ROW_ODD = "#1B1F29"
+ROW_EVEN = "#171B24"
 
 
 class App:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title(f"sugarScraper v{__version__}")
+        self.root.title(f"Sugar Scraper v{__version__}")
         self.root.geometry("1180x760")
         self.root.minsize(980, 680)
         self.root.configure(bg=BG)
@@ -68,6 +71,7 @@ class App:
         self.update_button: tk.Button | None = None
         self.installed = updater.is_installed()
         self._thumb_cache: dict[str, ImageTk.PhotoImage] = {}
+        self._thumb_selected_cache: dict[str, ImageTk.PhotoImage] = {}
         self._preview_cache: dict[str, ImageTk.PhotoImage] = {}
         self._preview_photo: ImageTk.PhotoImage | None = None
         self.auto_previews_enabled = True
@@ -79,6 +83,7 @@ class App:
         self._preview_worker: threading.Thread | None = None
         self._prime_after: str | None = None
         self._code_to_iid: dict[str, str] = {}
+        self._painted_selection: set[str] = set()
         self._compacting = False
 
         self.font_family = self._pick_font(
@@ -133,13 +138,13 @@ class App:
             background=CARD_BG,
             fieldbackground=CARD_BG,
             foreground=TEXT,
-            rowheight=82,
+            rowheight=92,
             borderwidth=0,
             font=(self.font_family, 10),
         )
         style.map(
             "Reels.Treeview",
-            background=[("selected", "#3A2431")],
+            background=[("selected", SELECT_BG)],
             foreground=[("selected", TEXT)],
         )
         style.configure(
@@ -530,24 +535,22 @@ class App:
 
         self.tree = ttk.Treeview(
             tree_frame,
-            columns=("sel", "index", "posted", "url"),
+            columns=("sel", "posted", "url"),
             show="tree headings",
             selectmode="extended",
             style="Reels.Treeview",
         )
         self.tree.heading("#0", text="")
-        self.tree.column("#0", width=78, minwidth=78, stretch=False, anchor="center")
-        self.tree.heading("sel", text="✓")
-        self.tree.column("sel", width=32, minwidth=32, stretch=False, anchor="center")
-        self.tree.heading("index", text="#")
-        self.tree.column("index", width=50, stretch=False, anchor="e")
-        self.tree.heading("posted", text="Posted (UTC)")
-        self.tree.column("posted", width=145, stretch=False, anchor="w")
-        self.tree.heading("url", text="URL")
+        self.tree.column("#0", width=82, minwidth=82, stretch=False, anchor="center")
+        self.tree.heading("sel", text="")
+        self.tree.column("sel", width=42, minwidth=42, stretch=False, anchor="center")
+        self.tree.heading("posted", text="POSTED (UTC)")
+        self.tree.column("posted", width=165, stretch=False, anchor="w")
+        self.tree.heading("url", text="LINK")
         self.tree.column("url", anchor="w", stretch=True)
         self.tree.pack(side="left", fill="both", expand=True)
-        self.tree.tag_configure("odd", background=CARD_BG)
-        self.tree.tag_configure("even", background=CARD_ALT)
+        self.tree.tag_configure("odd", background=ROW_ODD)
+        self.tree.tag_configure("even", background=ROW_EVEN)
 
         scrollbar = ttk.Scrollbar(
             tree_frame,
@@ -561,11 +564,30 @@ class App:
         self.tree.bind("<Button-1>", self._on_tree_click)
         self.tree.bind("<space>", self._on_space)
         self.tree.bind("<Double-1>", self.on_double_click)
+        self.tree.bind("<Control-c>", self._copy_selected_url)
+        self.tree.bind("<Control-C>", self._copy_selected_url)
+        self.tree.bind("<Button-3>", self._on_tree_context)
+        self.tree.bind("<Button-2>", self._on_tree_context)
         self.tree.bind("<MouseWheel>", self._on_tree_scroll, add="+")
         self.tree.bind("<Button-4>", self._on_tree_scroll, add="+")
         self.tree.bind("<Button-5>", self._on_tree_scroll, add="+")
         self.tree.bind("<KeyRelease>", self._on_tree_scroll, add="+")
         self.tree.bind("<Configure>", self._on_tree_scroll, add="+")
+
+        self._context_menu = tk.Menu(
+            self.root,
+            tearoff=0,
+            bg=CARD_ALT,
+            fg=TEXT,
+            activebackground=HOVER,
+            activeforeground=TEXT,
+            bd=0,
+        )
+        self._context_menu.add_command(label="Copy link", command=self._copy_selected_url)
+        self._context_menu.add_command(label="Download video", command=self.on_download)
+        self._context_menu.add_command(label="Download audio", command=self.on_download_audio)
+        self._context_menu.add_separator()
+        self._context_menu.add_command(label="Open on Instagram", command=self.on_open_reel)
 
         self.empty_label = tk.Label(
             tree_frame,
@@ -672,6 +694,16 @@ class App:
         self.preview_fetch_button.pack(fill="x", pady=(0, 6))
         self.preview_fetch_button.configure(state="disabled")
 
+        self.copy_button = self._button(
+            buttons,
+            "Copy link",
+            self._copy_selected_url,
+            kind="ghost",
+            anchor="center",
+        )
+        self.copy_button.pack(fill="x", pady=(0, 6))
+        self.copy_button.configure(state="disabled")
+
         self.open_button = self._button(
             buttons,
             "Open on Instagram",
@@ -733,6 +765,7 @@ class App:
 
     def refresh(self) -> None:
         self._thumb_cache.clear()
+        self._thumb_selected_cache.clear()
         self._preview_cache.clear()
         payload = store.load(self.username)
         if not payload:
@@ -826,11 +859,81 @@ class App:
         return dated + undated
 
     def _on_select(self, _event: tk.Event | None = None) -> None:
+        self._sync_selection_images()
         self._update_preview()
         self._queue_selected_preview()
 
+    def _record_for_iid(self, iid: str) -> dict[str, Any] | None:
+        try:
+            return self.rows[int(iid)]
+        except (IndexError, ValueError):
+            return None
+
+    def _sync_selection_images(self) -> None:
+        selection = set(self.tree.selection())
+        previous = self._painted_selection
+        for iid in previous - selection:
+            record = self._record_for_iid(iid)
+            if record is not None and self.tree.exists(iid):
+                self.tree.item(iid, image=self._thumb_for(record))
+        for iid in selection - previous:
+            record = self._record_for_iid(iid)
+            if record is not None and self.tree.exists(iid):
+                self.tree.item(iid, image=self._selected_thumb(record))
+        self._painted_selection = selection
+
+    def _selected_thumb(self, record: dict[str, Any]) -> ImageTk.PhotoImage:
+        code = str(record.get("shortcode") or "")
+        cached = self._thumb_selected_cache.get(code)
+        if cached is not None:
+            return cached
+        base = self._thumb_for(record)
+        photo = base
+        try:
+            width, height = base.width(), base.height()
+            composite = tk.PhotoImage(width=width, height=height)
+            composite.tk.call(composite.name, "copy", str(base), "-to", 0, 0)
+            composite.put(ACCENT, to=(0, 0, 4, height))
+            photo = composite
+        except tk.TclError:
+            photo = base
+        self._thumb_selected_cache[code] = photo
+        return photo
+
+    def _copy_selected_url(self, _event: tk.Event | None = None) -> str | None:
+        urls: list[str] = []
+        for iid in self.tree.selection():
+            record = self._record_for_iid(iid)
+            if record is not None and record.get("url"):
+                urls.append(str(record["url"]))
+        if not urls:
+            return None
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append("\n".join(urls))
+            self.root.update_idletasks()
+        except tk.TclError:
+            return None
+        if len(urls) == 1:
+            self.log_line(f"Copied link: {urls[0]}")
+        else:
+            self.log_line(f"Copied {len(urls)} links.")
+        return "break"
+
+    def _on_tree_context(self, event: tk.Event) -> None:
+        iid = self.tree.identify_row(event.y)
+        if not iid:
+            return
+        if iid not in self.tree.selection():
+            self.tree.selection_set(iid)
+            self.tree.focus(iid)
+        try:
+            self._context_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self._context_menu.grab_release()
+
     def _check_mark(self, code: str) -> str:
-        return "✓" if code and code in self.checked else ""
+        return "☑" if code and code in self.checked else "☐"
 
     def _on_tree_click(self, event: tk.Event) -> str | None:
         if self.tree.identify_region(event.x, event.y) != "cell":
@@ -891,7 +994,7 @@ class App:
         for iid in self.tree.get_children():
             values = list(self.tree.item(iid, "values"))
             if values:
-                values[0] = ""
+                values[0] = self._check_mark("")
                 self.tree.item(iid, values=values)
         existing = self.tree.selection()
         if existing:
@@ -911,6 +1014,7 @@ class App:
 
         self.tree.delete(*self.tree.get_children())
         self._code_to_iid = {}
+        self._painted_selection = set()
         query = self.search_var.get().strip().lower()
         shown = 0
         for index, record in self._ordered_rows():
@@ -930,7 +1034,6 @@ class App:
                 image=self._thumb_for(record),
                 values=(
                     self._check_mark(code),
-                    index + 1,
                     self._format_posted(record),
                     record.get("url", ""),
                 ),
@@ -955,6 +1058,8 @@ class App:
             existing = self.tree.selection()
             if existing:
                 self.tree.selection_remove(*existing)
+
+        self._sync_selection_images()
 
         if shown == 0:
             self.empty_label.config(
@@ -1117,6 +1222,7 @@ class App:
         target_state = "normal" if has_targets else "disabled"
         self.download_button.configure(state=target_state)
         self.download_audio_button.configure(state=target_state)
+        self.copy_button.configure(state="normal" if has_selection else "disabled")
         self.open_button.configure(state="normal" if has_selection else "disabled")
 
         selected_has_preview = False
@@ -1257,6 +1363,7 @@ class App:
     def _on_preview_ready(self, code: str) -> None:
         self._preview_loading.discard(code)
         self._thumb_cache.pop(code, None)
+        self._thumb_selected_cache.pop(code, None)
         self._preview_cache.pop(code, None)
         iid = self._code_to_iid.get(code)
         if iid and self.tree.exists(iid):
@@ -1265,7 +1372,12 @@ class App:
             except (IndexError, ValueError):
                 record = None
             if record is not None:
-                self.tree.item(iid, image=self._thumb_for(record))
+                image = (
+                    self._selected_thumb(record)
+                    if iid in self.tree.selection()
+                    else self._thumb_for(record)
+                )
+                self.tree.item(iid, image=image)
         selected = self._selected_record()
         if selected is not None and str(selected.get("shortcode") or "") == code:
             self._update_preview()
@@ -1358,6 +1470,7 @@ class App:
             self.open_downloads_button,
             self.download_button,
             self.download_audio_button,
+            self.copy_button,
             self.preview_fetch_button,
             self.open_button,
         ]
@@ -1401,8 +1514,8 @@ class App:
         if self.update_available is not None:
             release = self.update_available
             if messagebox.askyesno(
-                "sugarScraper",
-                f"Install sugarScraper v{release.version} now?",
+                "Sugar Scraper",
+                f"Install Sugar Scraper v{release.version} now?",
             ):
                 self._start_update(release)
             return
@@ -1454,7 +1567,7 @@ class App:
         if self.busy:
             return
         if messagebox.askyesno(
-            "sugarScraper",
+            "Sugar Scraper",
             f"Version {release.version} is available.\n\nDownload and install it now?",
         ):
             self._start_update(release)
@@ -1472,9 +1585,9 @@ class App:
 
     def _update_worker(self, release: updater.Release) -> None:
         try:
-            self.post_log(f"Downloading sugarScraper v{release.version}...")
+            self.post_log(f"Downloading Sugar Scraper v{release.version}...")
             installer = updater.download(release)
-            self.post_log("Installing update. sugarScraper will restart when it finishes.")
+            self.post_log("Installing update. Sugar Scraper will restart when it finishes.")
             updater.launch_installer(installer, version=release.version)
             self.queue.put(("quit", None))
         except updater.UpdateError as exc:
@@ -1778,7 +1891,7 @@ class App:
         selected = self._download_targets()
         if not selected:
             messagebox.showinfo(
-                "sugarScraper",
+                "Sugar Scraper",
                 "Check one or more rows, or select rows with Ctrl/Shift.",
             )
             return
@@ -1789,7 +1902,7 @@ class App:
         selected = self._download_targets()
         if not selected:
             messagebox.showinfo(
-                "sugarScraper",
+                "Sugar Scraper",
                 "Check one or more rows, or select rows with Ctrl/Shift.",
             )
             return
@@ -1877,7 +1990,7 @@ class App:
             else:
                 subprocess.Popen(["xdg-open", str(path)])
         except Exception as exc:
-            messagebox.showerror("sugarScraper", f"Could not open {path}: {exc}")
+            messagebox.showerror("Sugar Scraper", f"Could not open {path}: {exc}")
 
 
 def _enable_dark_title_bar(root: tk.Tk) -> None:

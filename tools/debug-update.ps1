@@ -34,7 +34,7 @@ function Dump-File([string]$path, [string]$label) {
     }
 }
 
-Add-Section "sugarScraper update diagnostics"
+Add-Section "Sugar Scraper update diagnostics"
 Add-Line ("generated: " + (Get-Date -Format o))
 Add-Line ("computer: " + $env:COMPUTERNAME + "  user: " + $env:USERNAME)
 try {
@@ -160,7 +160,7 @@ try {
     Add-Line ("release check failed: " + $_.Exception.Message)
 }
 
-Add-Section "Running sugarScraper processes"
+Add-Section "Running Sugar Scraper processes"
 try {
     Get-Process | Where-Object { $_.Path -and $_.Path.ToLower().StartsWith($appDir.ToLower()) } | ForEach-Object {
         Add-Line ("  pid " + $_.Id + "  " + $_.ProcessName + "  " + $_.Path)

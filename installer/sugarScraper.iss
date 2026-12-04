@@ -1,9 +1,10 @@
-; sugarScraper Windows installer (Inno Setup 6.3+)
+; Sugar Scraper Windows installer (Inno Setup 6.3+)
 ; Build with build-installer.ps1 / build-installer.bat
 
-#define MyAppName "sugarScraper"
-#define MyAppVersion "0.1.20"
-#define MyAppPublisher "sugarScraper"
+#define MyAppName "Sugar Scraper"
+#define MyAppFolder "sugarScraper"
+#define MyAppVersion "0.1.21"
+#define MyAppPublisher "Sugar Scraper"
 #define MyAppExeName "sugar-gui.exe"
 
 [Setup]
@@ -12,7 +13,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={localappdata}\Programs\{#MyAppName}
+DefaultDirName={localappdata}\Programs\{#MyAppFolder}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -31,7 +32,7 @@ SetupLogging=yes
 CloseApplications=yes
 RestartApplications=no
 UsePreviousAppDir=yes
-VersionInfoVersion=0.1.20.0
+VersionInfoVersion=0.1.21.0
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} installer
 
@@ -43,6 +44,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Dirs]
 Name: "{app}\downloads"; Flags: uninsneveruninstall
+
+[InstallDelete]
+Type: files; Name: "{autoprograms}\sugarScraper.lnk"
+Type: files; Name: "{autoprograms}\Uninstall sugarScraper.lnk"
+Type: files; Name: "{autoprograms}\sugarScraper update diagnostics.lnk"
+Type: files; Name: "{autodesktop}\sugarScraper.lnk"
 
 [Files]
 Source: "..\sugarscraper\*"; DestDir: "{app}\app\sugarscraper"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: "__pycache__\*,*.pyc"

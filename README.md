@@ -1,4 +1,4 @@
-# sugarScraper
+# Sugar Scraper
 
 Small, local automation for one public Instagram profile:
 
@@ -239,17 +239,19 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
   individual reels. **Download checked (N)** saves video; **Download audio** saves just
   the audio as mp3. Downloads go to `downloads/<handle>/video` and
   `downloads/<handle>/audio`, so each account has its own folder.
-- **Download selected** downloads checked rows; if none are checked, it falls back to
-  normal Ctrl/Shift row selection.
+- **Download selected** saves the checked reels as video; if none are checked, it uses
+  the highlighted row. Right-click a row (or press **Ctrl+C**) to copy its link; the
+  preview pane also has a **Copy link** button.
 - **Check for updates** checks GitHub Releases; the app also checks automatically on
   launch and offers to install a newer version.
 - **Open downloads folder** opens `downloads\`.
 
 The right-hand preview pane shows the compressed cover for the selected reel. The
-list itself shows a 48x72 thumbnail; selecting a row loads the larger preview. Use the
-search box to filter the archive by URL, shortcode or date. The `#` column stays as
-the archive index: 1 is always the newest reel, even when the view is oldest-first.
-Select all applies to the currently shown rows, so search first if you want a subset.
+list shows a 48x72 thumbnail, the posted date, and the reel URL. Selecting a row draws
+an accent bar on its thumbnail and loads the larger preview. Use the search box to
+filter the archive by URL, shortcode or date. Right-click a row for copy, download, and
+open shortcuts; Ctrl+C copies the selected links. Select all applies to the currently
+shown rows, so search first if you want a subset.
 
 `install.bat` is idempotent; run it again after updating the folder. Portable copies do
 not auto-update; replace the folder, then run `install.bat` again. If the GUI exits
@@ -385,7 +387,7 @@ If **Update to vX** downloads and "restarts" but the app comes back on the old
 version, run the diagnostics collector and send the report. It works on any installed
 version, including old ones whose updater is broken:
 
-1. **Start Menu → `sugarScraper update diagnostics`** (v0.1.18+), or
+1. **Start Menu → `Sugar Scraper update diagnostics`** (v0.1.18+), or
 2. download and double-click
    [`tools/debug-update.bat`](https://raw.githubusercontent.com/lem0nbleach/sugar-scraper/main/tools/debug-update.bat),
    or run `tools\debug-update.bat` from the project folder.

@@ -260,17 +260,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.app_version and installed != args.app_version:
             log(f"Update verification failed; expected {args.app_version!r}")
             show_message(
-                "sugarScraper did not finish updating.\n\n"
+                "Sugar Scraper did not finish updating.\n\n"
                 f"Expected {args.app_version}, found '{installed or 'nothing'}'.\n\n"
                 f"See {log_path()}\nand {app_dir / 'setup.log' if app_dir else 'setup.log'}",
-                "sugarScraper update",
+                "Sugar Scraper update",
                 flags=0x30,
             )
     except Exception:  # noqa: BLE001 - helper must never die before relaunching
         log("Update helper crashed:\n" + traceback.format_exc())
         show_message(
-            f"sugarScraper could not run the updater.\n\nSee {log_path()}",
-            "sugarScraper update",
+            f"Sugar Scraper could not run the updater.\n\nSee {log_path()}",
+            "Sugar Scraper update",
             flags=0x10,
         )
     finally:

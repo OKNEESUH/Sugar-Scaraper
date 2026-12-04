@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title sugarScraper update diagnostics
+title Sugar Scraper update diagnostics
 
 set "PS1=%~dp0debug-update.ps1"
 if exist "%PS1%" goto run
