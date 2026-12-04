@@ -59,6 +59,9 @@ class App:
         self.rows: list[dict[str, Any]] = []
         self.username = DEFAULT_USERNAME
         self.sort_desc = True
+        self.checked: set[str] = set()
+        self._shown_count = 0
+        self._query_active = False
         self.update_available: updater.Release | None = None
         self.update_button: tk.Button | None = None
         self.installed = updater.is_installed()
@@ -461,6 +464,7 @@ class App:
         )
         self.sort_button.configure(padx=8, pady=2, font=(self.font_family, 8, "bold"))
         self.sort_button.pack(side="left")
+
         self.list_hint = tk.Label(
             top,
             text="",
@@ -468,7 +472,31 @@ class App:
             fg="#687080",
             font=(self.font_family, 8),
         )
-        self.list_hint.pack(side="right")
+        self.list_hint.pack(side="right", padx=(8, 0))
+
+        self.clear_selection_button = self._button(
+            top,
+            "Clear",
+            self.clear_selection,
+            kind="ghost",
+            anchor="center",
+        )
+        self.clear_selection_button.configure(
+            padx=8, pady=2, font=(self.font_family, 8, "bold")
+        )
+        self.clear_selection_button.pack(side="right", padx=(4, 0))
+
+        self.select_all_button = self._button(
+            top,
+            "Select all",
+            self.select_all,
+            kind="ghost",
+            anchor="center",
+        )
+        self.select_all_button.configure(
+            padx=8, pady=2, font=(self.font_family, 8, "bold")
+        )
+        self.select_all_button.pack(side="right")
 
         self._separator(card).pack(fill="x")
 
@@ -477,13 +505,15 @@ class App:
 
         self.tree = ttk.Treeview(
             tree_frame,
-            columns=("index", "posted", "url"),
+            columns=("sel", "index", "posted", "url"),
             show="tree headings",
             selectmode="extended",
             style="Reels.Treeview",
         )
         self.tree.heading("#0", text="")
         self.tree.column("#0", width=78, minwidth=78, stretch=False, anchor="center")
+        self.tree.heading("sel", text="✓")
+        self.tree.column("sel", width=32, minwidth=32, stretch=False, anchor="center")
         self.tree.heading("index", text="#")
         self.tree.column("index", width=50, stretch=False, anchor="e")
         self.tree.heading("posted", text="Posted (UTC)")
@@ -503,6 +533,8 @@ class App:
         scrollbar.pack(side="right", fill="y")
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
+        self.tree.bind("<Button-1>", self._on_tree_click)
+        self.tree.bind("<space>", self._on_space)
         self.tree.bind("<Double-1>", self.on_double_click)
         self.tree.bind("<MouseWheel>", self._on_tree_scroll, add="+")
         self.tree.bind("<Button-4>", self._on_tree_scroll, add="+")
@@ -671,6 +703,7 @@ class App:
         payload = store.load()
         if not payload:
             self.rows = []
+            self.checked.clear()
             self._render_rows()
             self._update_preview()
             self.log_line("No links saved yet. Use Sync or `sugar scrape` first.")
@@ -679,6 +712,9 @@ class App:
         self.username = payload.get("username") or self.username
         self.profile_label.config(text=f"@{self.username}")
         self.rows = payload.get("reels", [])
+        valid = {str(record.get("shortcode") or "") for record in self.rows}
+        valid.discard("")
+        self.checked &= valid
         self._render_rows()
         self._update_preview()
 
@@ -716,6 +752,77 @@ class App:
         self._update_preview()
         self._queue_selected_preview()
 
+    def _check_mark(self, code: str) -> str:
+        return "✓" if code and code in self.checked else ""
+
+    def _on_tree_click(self, event: tk.Event) -> str | None:
+        if self.tree.identify_region(event.x, event.y) != "cell":
+            return None
+        if self.tree.identify_column(event.x) != "#1":
+            return None
+        iid = self.tree.identify_row(event.y)
+        if not iid:
+            return None
+        self._toggle_checked_iid(iid)
+        return "break"
+
+    def _on_space(self, _event: tk.Event) -> str | None:
+        iid = self.tree.focus()
+        if not iid:
+            return None
+        self._toggle_checked_iid(iid)
+        return "break"
+
+    def _toggle_checked_iid(self, iid: str) -> None:
+        try:
+            record = self.rows[int(iid)]
+        except (IndexError, ValueError):
+            return
+        code = str(record.get("shortcode") or "")
+        if not code:
+            return
+        if code in self.checked:
+            self.checked.discard(code)
+        else:
+            self.checked.add(code)
+        values = list(self.tree.item(iid, "values"))
+        if values:
+            values[0] = self._check_mark(code)
+            self.tree.item(iid, values=values)
+        self._update_selection_status()
+        self._update_action_states()
+
+    def select_all(self) -> None:
+        for iid in self.tree.get_children():
+            try:
+                record = self.rows[int(iid)]
+            except (IndexError, ValueError):
+                continue
+            code = str(record.get("shortcode") or "")
+            if not code:
+                continue
+            self.checked.add(code)
+            values = list(self.tree.item(iid, "values"))
+            if values:
+                values[0] = self._check_mark(code)
+                self.tree.item(iid, values=values)
+        self._update_selection_status()
+        self._update_action_states()
+
+    def clear_selection(self) -> None:
+        self.checked.clear()
+        for iid in self.tree.get_children():
+            values = list(self.tree.item(iid, "values"))
+            if values:
+                values[0] = ""
+                self.tree.item(iid, values=values)
+        existing = self.tree.selection()
+        if existing:
+            self.tree.selection_remove(*existing)
+        self._update_selection_status()
+        self._update_action_states()
+        self._update_preview()
+
     def _render_rows(self) -> None:
         selected_code = ""
         selection = self.tree.selection()
@@ -744,7 +851,12 @@ class App:
                 "end",
                 iid=iid,
                 image=self._thumb_for(record),
-                values=(index + 1, self._format_posted(record), record.get("url", "")),
+                values=(
+                    self._check_mark(code),
+                    index + 1,
+                    self._format_posted(record),
+                    record.get("url", ""),
+                ),
                 tags=(tag,),
             )
             if code:
@@ -779,12 +891,13 @@ class App:
         else:
             self.empty_label.place_forget()
 
+        self._shown_count = shown
+        self._query_active = bool(query)
         if query:
-            self.status_label.config(text=f"{shown} of {len(self.rows)} reels")
             self.list_hint.config(text=f"{shown} shown")
         else:
-            self.status_label.config(text=f"{len(self.rows)} reels")
             self.list_hint.config(text="")
+        self._update_selection_status()
         self._update_action_states()
         self._schedule_visible_previews()
 
@@ -895,14 +1008,30 @@ class App:
         except (IndexError, ValueError):
             return None
 
+    def _update_selection_status(self) -> None:
+        if self._query_active:
+            text = f"{self._shown_count} of {len(self.rows)} reels"
+        else:
+            text = f"{len(self.rows)} reels"
+        if self.checked:
+            text += f" · {len(self.checked)} checked"
+        self.status_label.config(text=text)
+        self.download_button.configure(
+            text=(
+                f"Download checked ({len(self.checked)})"
+                if self.checked
+                else "Download selected"
+            )
+        )
+
     def _update_action_states(self) -> None:
         if self.busy:
             return
         selection = self.tree.selection()
         has_selection = bool(selection)
-        state = "normal" if has_selection else "disabled"
-        self.download_button.configure(state=state)
-        self.open_button.configure(state=state)
+        has_targets = has_selection or bool(self.checked)
+        self.download_button.configure(state="normal" if has_targets else "disabled")
+        self.open_button.configure(state="normal" if has_selection else "disabled")
 
         selected_has_preview = False
         selected_loading = False
@@ -1137,6 +1266,8 @@ class App:
             self.sync_download_button,
             self.refresh_button,
             self.sort_button,
+            self.select_all_button,
+            self.clear_selection_button,
             self.fetch_previews_button,
             self.open_downloads_button,
             self.download_button,
@@ -1487,15 +1618,39 @@ class App:
 
     # ---------------------------------------------------------------- downloads
 
+    def _download_targets(self) -> list[dict[str, Any]]:
+        if self.checked:
+            targets = [
+                record
+                for _, record in self._ordered_rows()
+                if str(record.get("shortcode") or "") in self.checked
+            ]
+            if targets:
+                return targets
+        return [self.rows[int(iid)] for iid in self.tree.selection()]
+
     def on_download(self) -> None:
-        selected = [self.rows[int(iid)] for iid in self.tree.selection()]
+        selected = self._download_targets()
         if not selected:
-            messagebox.showinfo("sugarScraper", "Select one or more rows first.")
+            messagebox.showinfo(
+                "sugarScraper",
+                "Check one or more rows, or select rows with Ctrl/Shift.",
+            )
             return
         self._run(lambda: self._download_records(selected))
 
-    def on_double_click(self, _event: tk.Event) -> None:
-        self.on_download()
+    def on_double_click(self, event: tk.Event) -> None:
+        if self.tree.identify_column(event.x) == "#1":
+            return
+        iid = self.tree.identify_row(event.y)
+        if not iid:
+            self.on_download()
+            return
+        try:
+            record = self.rows[int(iid)]
+        except (IndexError, ValueError):
+            return
+        self._run(lambda: self._download_records([record]))
 
     def on_open_reel(self) -> None:
         selection = self.tree.selection()
