@@ -42,6 +42,13 @@ export default {
       return textResponse("Invalid username.", 400);
     }
 
+    if (!isShared(env, username)) {
+      if (request.method === "GET") {
+        return textResponse("Not found.", 404);
+      }
+      return textResponse("This account is not shared.", 403);
+    }
+
     try {
       if (request.method === "GET") {
         return await handleGet(env, username);
@@ -130,6 +137,20 @@ async function handlePost(request, env, username) {
 function feedPath(env, username) {
   const dir = (env.FEED_DIR || "feeds").replace(/^\/+|\/+$/g, "");
   return `${dir}/${username.toLowerCase()}.json`;
+}
+
+function sharedUsers(env) {
+  const configured = String(env.SHARED_USERS || "angelina.zhq");
+  return new Set(
+    configured
+      .split(",")
+      .map((name) => name.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+function isShared(env, username) {
+  return sharedUsers(env).has(username.toLowerCase());
 }
 
 function ghHeaders(env) {

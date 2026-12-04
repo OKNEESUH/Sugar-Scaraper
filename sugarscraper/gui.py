@@ -1602,7 +1602,7 @@ class App:
         username: str,
         payload: dict[str, Any] | None,
     ) -> list[dict[str, Any]]:
-        if not remote.enabled():
+        if not remote.enabled_for(username):
             return []
         try:
             shared = remote.pull(username)
@@ -1627,7 +1627,7 @@ class App:
         return fresh
 
     def _publish_shared(self, username: str) -> None:
-        if not remote.enabled():
+        if not remote.enabled_for(username):
             return
         try:
             result = remote.publish(username, store.load(username))

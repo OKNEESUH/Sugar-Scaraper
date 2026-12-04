@@ -16,6 +16,13 @@ without ever exposing a token to clients.
 The feed lives at `feeds/<username>.json` in the repo. Because the repo is public,
 clients can also read it straight from `raw.githubusercontent.com`.
 
+## Which accounts are shared
+
+`SHARED_USERS` (in `wrangler.toml`, comma-separated) is an allowlist. Only handles in it
+are served or accepted; any other handle gets `404` on read and `403` on publish. It
+defaults to `angelina.zhq`. The client enforces the same list via `SHARED_ACCOUNTS` in
+`sugarscraper/remote.py`, so other accounts stay local-only even before the Worker check.
+
 ## One-time setup
 
 1. Create a **fine-grained GitHub PAT**: Settings → Developer settings → Personal

@@ -23,6 +23,9 @@ from . import __version__, browser
 # SUGARSCRAPER_FEED_URL or ~/.sugar-scraper/remote.json; leave empty to disable.
 DEFAULT_FEED_URL = "https://sugar-feed.fishstall.net"
 
+# Only these handles use the shared feed; every other account stays local.
+SHARED_ACCOUNTS = frozenset({"angelina.zhq"})
+
 CONFIG_NAME = "remote.json"
 USER_AGENT = f"sugarScraper/{__version__}"
 TIMEOUT = 20.0
@@ -64,6 +67,15 @@ def enabled() -> bool:
     return feed_base_url() is not None
 
 
+def is_shared(username: str) -> bool:
+    """True only for the handles allowed to use the shared feed."""
+    return username.strip().lower() in SHARED_ACCOUNTS
+
+
+def enabled_for(username: str) -> bool:
+    return enabled() and is_shared(username)
+
+
 def config_path() -> Path:
     return browser.APP_DIR / CONFIG_NAME
 
@@ -89,7 +101,7 @@ def pull(username: str, *, timeout: float = TIMEOUT) -> dict[str, Any] | None:
 
     Returns ``None`` when sharing is off or the feed does not exist yet.
     """
-    if not enabled():
+    if not enabled_for(username):
         return None
     request = urllib.request.Request(
         _feed_url(username),
@@ -114,8 +126,8 @@ def publish(
     timeout: float = TIMEOUT,
 ) -> PublishResult:
     """Send the local archive so the Worker can union it into the shared feed."""
-    if not enabled():
-        raise RemoteError("The shared feed is not configured.")
+    if not enabled_for(username):
+        return PublishResult(added=0, total=0)
     records = sanitize_records(username, payload)
     if not records:
         return PublishResult(added=0, total=0)

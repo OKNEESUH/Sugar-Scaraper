@@ -134,11 +134,12 @@ already exist are skipped.
 
 ## Shared feed (optional)
 
-Friends can share one archive automatically. Sharing is on by default; **every sync**
-first pulls the shared list for that handle and merges it into the local archive, then
-pushes the local archive back so the feed stays the union of everyone's finds. Dedupe is
-by shortcode, ordering stays newest-first, and an estimated date is replaced once an
-exact one appears.
+Friends can share one archive automatically. Sharing is on by default for
+**`angelina.zhq` only**; every other handle stays local. For that account, **every
+sync** first pulls the shared list and merges it into the local archive, then pushes the
+local archive back so the feed stays the union of everyone's finds. Dedupe is by
+shortcode, ordering stays newest-first, and an estimated date is replaced once an exact
+one appears.
 
 GitHub is the storage, but GitHub refuses anonymous writes, and shipping a token in the
 app would hand it to everyone. So a small Cloudflare Worker holds the token instead:
@@ -157,6 +158,9 @@ flowchart TD
   `SUGARSCRAPER_FEED_URL` or `~/.sugar-scraper/remote.json`
   (`{"feed_url": "...", "key": "..."}`).
 - Set `SUGARSCRAPER_NO_REMOTE=1` to disable sharing on a machine.
+- Only `angelina.zhq` is shared. To share a different handle, add it to `SHARED_ACCOUNTS`
+  in `sugarscraper/remote.py` and `SHARED_USERS` in `worker/wrangler.toml`, then
+  redeploy the Worker.
 - Pulls and publishes are best-effort: if the Worker is down, sync still works and the
   log says `Shared feed skipped` / `Share skipped`.
 - Feeds are per-account (`feeds/<username>.json`) and public, since the repo is public.

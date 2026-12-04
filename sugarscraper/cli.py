@@ -239,7 +239,7 @@ def scrape_and_save(
 
 def _pull_shared(username: str, payload: dict | None) -> list[str]:
     """Merge the shared feed into the local archive; return newly pulled URLs."""
-    if not remote.enabled():
+    if not remote.enabled_for(username):
         return []
     try:
         shared = remote.pull(username)
@@ -263,7 +263,7 @@ def _pull_shared(username: str, payload: dict | None) -> list[str]:
 
 
 def _publish_shared(username: str) -> None:
-    if not remote.enabled():
+    if not remote.enabled_for(username):
         return
     try:
         result = remote.publish(username, store.load(username))
