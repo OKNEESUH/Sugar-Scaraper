@@ -100,23 +100,24 @@ list.
 Cover images are deliberately not committed to the repo. During a sync the collector
 captures Instagram's image URL from the same API response it already reads, so the GUI
 downloads only that image instead of touching the video. For older or bundled links
-without a stored image URL, it falls back to yt-dlp's thumbnail-only mode:
+without a stored image URL, it first asks Instagram's oEmbed endpoint for a 640 px
+thumbnail; if that fails, it falls back to yt-dlp's thumbnail-only mode:
 
 ```bash
 yt-dlp --skip-download --write-thumbnail <reel-url>
 ```
 
 Every cover is re-encoded with Pillow into a 48x72 list thumbnail and a preview capped
-at 360x640, both JPEG quality 72. A typical cover is tens of kilobytes, not the
-megabytes of the video. They are stored under `~/.sugar-scraper/thumbnails/`; the
-archive itself never contains image files.
+at 260x400, using JPEG quality 72 and 64 respectively. A typical preview is roughly
+8-15 KB, so the full 556-reel archive is roughly 5-8 MB. Older previews are
+recompressed once on startup after this change. They are stored under
+`~/.sugar-scraper/thumbnails/`; the archive itself never contains image files.
 
 The GUI loads the selected reel's preview automatically, preloads the first visible
 screenful, and queues more as you scroll. Failed covers go into a 6-hour backoff so a
 bad request is not retried on every launch. Use **Fetch previews** when you want to
-force a full backfill of the bundled 556-reel archive; that pass can take several minutes
-because it downloads one small image per reel, and it is resumable: covers that already
-exist are skipped.
+force a full backfill of the bundled 556-reel archive; it is resumable, so covers that
+already exist are skipped.
 
 ## Share with Windows friends
 

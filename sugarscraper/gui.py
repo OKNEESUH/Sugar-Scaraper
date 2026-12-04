@@ -73,6 +73,7 @@ class App:
         self._preview_worker: threading.Thread | None = None
         self._prime_after: str | None = None
         self._code_to_iid: dict[str, str] = {}
+        self._compacting = False
 
         self.font_family = self._pick_font(
             (
@@ -97,6 +98,7 @@ class App:
 
         self._build()
         self.refresh()
+        self._start_preview_compaction()
         self.root.after(100, self._drain)
         if self.installed:
             self.root.after(1500, self._auto_check_updates)
@@ -891,7 +893,7 @@ class App:
 
     def _prime_visible_previews(self) -> None:
         self._prime_after = None
-        if not self.auto_previews_enabled or self.busy:
+        if not self.auto_previews_enabled or self.busy or self._compacting:
             return
         for record in self._visible_preview_records():
             self._queue_preview(record)
@@ -927,7 +929,7 @@ class App:
             self._queue_preview(record)
 
     def _queue_preview(self, record: dict[str, Any], *, force: bool = False) -> None:
-        if not self.auto_previews_enabled or self.busy:
+        if not self.auto_previews_enabled or self.busy or self._compacting:
             return
         code = record.get("shortcode")
         if not isinstance(code, str) or not code:
@@ -1023,6 +1025,26 @@ class App:
         if selected is not None and str(selected.get("shortcode") or "") == code:
             self._update_preview()
 
+    def _start_preview_compaction(self) -> None:
+        try:
+            needed = thumbs.needs_compaction()
+        except Exception:
+            needed = False
+        if not needed:
+            return
+        self._compacting = True
+        self.log_line("Compacting preview cache...")
+        thread = threading.Thread(target=self._compact_previews_worker, daemon=True)
+        thread.start()
+
+    def _compact_previews_worker(self) -> None:
+        try:
+            count = thumbs.compact_all()
+        except Exception:
+            self.post_log(traceback.format_exc())
+            count = 0
+        self.queue.put(("compacted", count))
+
     # ------------------------------------------------------------------- logging
 
     def log_line(self, text: str) -> None:
@@ -1056,6 +1078,11 @@ class App:
                     self._on_preview_ready(str(value))
                 elif kind == "preview_failed":
                     self._on_preview_failed(str(value))
+                elif kind == "compacted":
+                    self._compacting = False
+                    if value:
+                        self.log_line(f"Compacted {int(value)} preview(s).")
+                    self.refresh()
                 elif kind == "done":
                     self._set_busy(False)
                 elif kind == "quit":
@@ -1349,6 +1376,9 @@ class App:
         *,
         force: bool = False,
     ) -> None:
+        while self._compacting:
+            time.sleep(0.5)
+
         todo: list[dict[str, Any]] = []
         seen: set[str] = set()
         for record in records:

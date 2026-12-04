@@ -11,16 +11,20 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+from urllib.parse import urlencode
 
 from PIL import Image, ImageOps
 
 from . import browser
 
 LIST_SIZE = (48, 72)
-PREVIEW_MAX = (360, 640)
-PREVIEW_BOX = (280, 420)
-JPEG_QUALITY = 72
+PREVIEW_MAX = (260, 400)
+PREVIEW_BOX = (260, 400)
+JPEG_QUALITY = 64
+LIST_QUALITY = 72
+THUMBNAIL_VERSION = 2
+OEMBED_ENDPOINT = "https://www.instagram.com/api/v1/oembed/"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 FAILURE_RETRY_SECONDS = 6 * 60 * 60
@@ -123,6 +127,15 @@ def fetch(
         except Exception:
             pass
 
+    url = str(record.get("url") or f"https://www.instagram.com/reel/{shortcode}/")
+    try:
+        oembed_url = _oembed_thumbnail(url)
+        if oembed_url:
+            data = _download(oembed_url)
+            return _save_bytes(data, shortcode)
+    except Exception:
+        pass
+
     return _fetch_with_ytdlp(record, shortcode, cookiefile)
 
 
@@ -139,6 +152,57 @@ def ensure_small(shortcode: str) -> None:
             _write_images(image, shortcode)
     except Exception:
         pass
+
+
+def needs_compaction() -> bool:
+    try:
+        current = _version_path().read_text(encoding="ascii").strip()
+    except OSError:
+        return True
+    return current != str(THUMBNAIL_VERSION)
+
+
+def compact_all(progress: Callable[[int], None] | None = None) -> int:
+    """Re-encode old previews once after a compression-format change."""
+    if not needs_compaction():
+        return 0
+    browser.ensure_dirs()
+    count = 0
+    for path in sorted(browser.THUMBNAIL_DIR.glob("*.jpg")):
+        code = path.stem
+        try:
+            with Image.open(path) as image:
+                _write_images(image, code)
+            count += 1
+        except Exception:
+            continue
+        if progress is not None:
+            progress(count)
+    try:
+        _version_path().write_text(str(THUMBNAIL_VERSION), encoding="ascii")
+    except OSError:
+        pass
+    return count
+
+
+def _oembed_thumbnail(url: str) -> str | None:
+    endpoint = f"{OEMBED_ENDPOINT}?{urlencode({'url': url})}"
+    request = urllib.request.Request(
+        endpoint,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "Referer": "https://www.instagram.com/",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        payload = json.load(response)
+    if not isinstance(payload, dict):
+        return None
+    thumbnail = payload.get("thumbnail_url")
+    if isinstance(thumbnail, str) and thumbnail.startswith("https://"):
+        return thumbnail
+    return None
 
 
 def _fetch_with_ytdlp(
@@ -245,13 +309,17 @@ def _write_images(image: Image.Image, shortcode: str) -> Path:
     small_target = list_path(shortcode)
     small_target.parent.mkdir(parents=True, exist_ok=True)
     small_tmp = small_target.with_name(small_target.name + ".tmp")
-    small.save(small_tmp, "JPEG", quality=80, optimize=True)
+    small.save(small_tmp, "JPEG", quality=LIST_QUALITY, optimize=True)
     small_tmp.replace(small_target)
     return target
 
 
 def _failure_path() -> Path:
     return browser.THUMBNAIL_DIR / "failures.json"
+
+
+def _version_path() -> Path:
+    return browser.THUMBNAIL_DIR / ".compression"
 
 
 def _load_failures() -> dict[str, Any]:
