@@ -2,7 +2,7 @@
 ; Build with build-installer.ps1 / build-installer.bat
 
 #define MyAppName "sugarScraper"
-#define MyAppVersion "0.1.17"
+#define MyAppVersion "0.1.18"
 #define MyAppPublisher "sugarScraper"
 #define MyAppExeName "sugar-gui.exe"
 
@@ -31,7 +31,7 @@ SetupLogging=yes
 CloseApplications=yes
 RestartApplications=no
 UsePreviousAppDir=yes
-VersionInfoVersion=0.1.17.0
+VersionInfoVersion=0.1.18.0
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} installer
 
@@ -50,12 +50,15 @@ Source: "..\pyproject.toml"; DestDir: "{app}\app"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}\app"; Flags: ignoreversion
 Source: "..\requirements.txt"; DestDir: "{app}\app"; Flags: ignoreversion
 Source: "setup-env.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "..\tools\debug-update.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "..\tools\debug-update.bat"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "assets\sugarScraper.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\venv\Scripts\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\sugarScraper.ico"; Comment: "Browse and download Instagram reels"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\venv\Scripts\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\sugarScraper.ico"; Comment: "Browse and download Instagram reels"; Tasks: desktopicon
 Name: "{autoprograms}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autoprograms}\{#MyAppName} update diagnostics"; Filename: "{app}\tools\debug-update.bat"; WorkingDir: "{app}"; IconFilename: "{app}\sugarScraper.ico"; Comment: "Collect update logs into a report"
 
 [Run]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\setup-env.ps1"" -AppDir ""{app}"" -AppVersion ""{#MyAppVersion}"""; StatusMsg: "Installing Python, packages and Firefox (internet required, this takes a few minutes)..."; Flags: runhidden waituntilterminated

@@ -12,6 +12,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -180,6 +181,36 @@ def app_launch_command() -> list[str]:
     return [str(executable), "-m", "sugarscraper.gui"]
 
 
+def _powershell_exe() -> str:
+    """Prefer the absolute PowerShell path so a stripped PATH cannot break the update."""
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+    candidate = Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    try:
+        if candidate.is_file():
+            return str(candidate)
+    except OSError:
+        pass
+    return "powershell.exe"
+
+
+def _launch_log(message: str) -> None:
+    """Append to a Python-side log that survives even if the helper never starts."""
+    try:
+        path = Path(tempfile.gettempdir()) / "sugarScraper-update-launch.log"
+        stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(f"{stamp} {message}\n")
+    except OSError:
+        pass
+
+
+def _file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
 def launch_installer(installer: Path, *, version: str = "") -> Path:
     """Start a detached helper that installs the update and relaunches this app."""
     if sys.platform != "win32":
@@ -191,6 +222,16 @@ def launch_installer(installer: Path, *, version: str = "") -> Path:
     app_exe = command[0]
     app_args = subprocess.list2cmdline(command[1:]) if len(command) > 1 else ""
     app_python = str(Path(sys.executable))
+    try:
+        app_dir = str(Path(app_exe).resolve().parents[2])
+    except (IndexError, OSError):
+        app_dir = ""
+
+    _launch_log(
+        "launch "
+        f"installer={installer} size={_file_size(installer)} version={version!r} "
+        f"app_exe={app_exe} app_python={app_python} app_dir={app_dir} pid={os.getpid()}"
+    )
 
     script = Path(tempfile.gettempdir()) / f"sugarScraper-update-{installer.stem}.ps1"
     script.write_text(
@@ -219,8 +260,10 @@ def launch_installer(installer: Path, *, version: str = "") -> Path:
                 "$installerArgs = @(",
                 "    '/VERYSILENT'",
                 "    '/NORESTART'",
+                "    '/SUPPRESSMSGBOXES'",
                 "    '/CLOSEAPPLICATIONS'",
                 "    '/FORCECLOSEAPPLICATIONS'",
+                "    '/LOG'",
                 ")",
                 "$exitCode = 1",
                 "$installed = ''",
@@ -301,12 +344,14 @@ def launch_installer(installer: Path, *, version: str = "") -> Path:
         encoding="utf-8-sig",
     )
 
+    _launch_log(f"helper_script={script}")
     flags = getattr(subprocess, "DETACHED_PROCESS", 0)
     flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    powershell = _powershell_exe()
     try:
-        subprocess.Popen(
+        process = subprocess.Popen(
             [
-                "powershell.exe",
+                powershell,
                 "-NoProfile",
                 "-ExecutionPolicy",
                 "Bypass",
@@ -329,5 +374,7 @@ def launch_installer(installer: Path, *, version: str = "") -> Path:
             creationflags=flags,
         )
     except OSError as exc:
+        _launch_log(f"helper_launch_failed={exc}")
         raise UpdateError(f"Could not start the installer: {exc}") from exc
+    _launch_log(f"helper_started pid={process.pid} powershell={powershell}")
     return script

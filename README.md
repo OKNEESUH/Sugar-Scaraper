@@ -381,6 +381,31 @@ timestamps the Python collector does, and sorts them the same way.
 | `direnv` refuses the shell | Enable flakes (see Install), then `direnv allow` again. |
 | Rate limited / empty pages while scrolling | Wait a while and retry with fewer scrolls (`--max-scrolls 50`). |
 
+### Diagnosing a stuck update
+
+If **Update to vX** downloads and "restarts" but the app comes back on the old
+version, run the diagnostics collector and send the report. It works on any installed
+version, including old ones whose updater is broken:
+
+1. **Start Menu → `sugarScraper update diagnostics`** (v0.1.18+), or
+2. download and double-click
+   [`tools/debug-update.bat`](https://raw.githubusercontent.com/lem0nbleach/sugar-scraper/main/tools/debug-update.bat),
+   or run `tools\debug-update.bat` from the project folder.
+
+The collector writes `sugarScraper-update-report.txt` to the Desktop and opens it. It
+gathers the installed module and dist versions, the app source version, the setup
+markers, the latest GitHub release, and every relevant log:
+`sugarScraper-update-launch.log` (did Python start the helper),
+`sugarScraper-update.log` (helper steps), `setup.log` (pip/playwright transcript), the
+newest Inno `Setup Log*.txt`, and the newest generated helper script. It contains no
+passwords or cookies.
+
+Power users can skip the batch and run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\debug-update.ps1
+```
+
 ## Project layout
 
 ```
@@ -397,6 +422,7 @@ sugarScraper/
 │   ├── updater.py      # GitHub release check + silent installer handoff
 │   ├── gui.py          # Tkinter desktop UI
 ├── worker/             # Cloudflare Worker that merges feeds into GitHub
+├── tools/              # Windows update diagnostics (debug-update.bat/.ps1)
 │   ├── assets/sugarScraper.ico
 │   ├── cli.py          # sugar login | scrape | sync | run | list | download
 │   └── seed/links.json # shipped scraped archive
