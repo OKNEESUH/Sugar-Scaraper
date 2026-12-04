@@ -68,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.set_defaults(func=cmd_run)
 
     listing = sub.add_parser("list", help="Show the saved links, newest first")
+    listing.add_argument("-u", "--username", default=None, help="Account to show (default: last used)")
     listing.add_argument("-n", "--limit", type=int, default=None)
     listing.set_defaults(func=cmd_list)
 
@@ -77,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         help="Number (1 = newest), comma list, range (1-5), 'all', or a full reel URL",
     )
+    fetch.add_argument("-u", "--username", default=None, help="Account to use (default: last used)")
     fetch.add_argument("-o", "--output", default=None, help="Output directory")
     fetch.set_defaults(func=cmd_download)
 
@@ -168,7 +170,7 @@ def scrape_and_save(
     stop_on_known: bool,
 ) -> list[collect.Reel]:
     browser.ensure_dirs()
-    payload = store.load()
+    payload = store.load(args.username)
     known = store.shortcodes(payload) if stop_on_known else set()
     label = "new" if stop_on_known else "all"
     with browser.browser_context(
@@ -215,7 +217,7 @@ def scrape_and_save(
     else:
         print(f"Dates resolved for {dated}/{len(reels)} reels.")
     if stop_on_known:
-        saved = store.load()
+        saved = store.load(args.username)
         if saved:
             total = saved.get("count", len(saved.get("reels", [])))
             print(f"Archive now has {total} reels.")
@@ -227,7 +229,7 @@ def scrape_and_save(
 
 
 def cmd_list(args: argparse.Namespace) -> None:
-    payload = store.load()
+    payload = store.load(getattr(args, "username", None))
     if not payload:
         sys.exit("Nothing saved yet. Run `sugar scrape` first.")
     reels = payload.get("reels", [])
@@ -236,7 +238,7 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 
 def cmd_download(args: argparse.Namespace) -> None:
-    payload = store.load()
+    payload = store.load(getattr(args, "username", None))
     if args.selection and args.selection.startswith("http"):
         urls = [args.selection]
     else:

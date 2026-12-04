@@ -5,8 +5,9 @@ Small, local automation for one public Instagram profile:
 1. **Collect** every reel link, ordered by post date, newest first.
 2. **Download** any collected link to an `.mp4` in one command.
 
-Default target: `https://www.instagram.com/angelina.zhq`. Change `DEFAULT_USERNAME` in
-`sugarscraper/cli.py`, or pass `-u <username>`.
+Default target: `https://www.instagram.com/angelina.zhq`. In the GUI, click the handle at
+the top left, type any other handle (or paste a profile URL), and press Enter or **Load**.
+On the CLI, pass `-u <username>` or change `DEFAULT_USERNAME` in `sugarscraper/cli.py`.
 
 ## Read this first
 
@@ -77,6 +78,19 @@ sugar download 1-5        # five most recent
 sugar download all        # everything
 sugar download https://www.instagram.com/angelina.zhq/reel/DgdAa94Rnv5/
 ```
+
+Any handle works on the CLI too. Each account is archived separately under
+`data/<username>/`, so switching handles never mixes or overwrites another account:
+
+```bash
+sugar scrape -u some.friend
+sugar list -u some.friend
+sugar download -u some.friend 1
+```
+
+The app still opens on `angelina.zhq` by default; type a different handle to view or sync
+it. In the GUI, typing a handle and pressing Enter (or **Load**) shows that account's
+saved reels, and **Sync new reels** / **Sync + Download** pulls them.
 
 `sugar scrape --headless` runs the collector without a window. Headful is more reliable
 when Instagram throws a challenge.
@@ -224,10 +238,11 @@ On Linux/Nix, the same UI is available with `sugar-gui` or
 | `~/.sugar-scraper/profiles/chromium/` | Playwright Chromium profile (`--browser chromium`) |
 | `~/.sugar-scraper/cookies.txt` | Netscape cookie jar imported from Firefox, used by yt-dlp |
 | `~/.sugar-scraper/thumbnails/` | compressed JPEG covers, fetched on the user's machine |
-| `~/.sugar-scraper/data/links.json` | canonical newest-first list with timestamps |
-| `sugarscraper/seed/links.json` | bundled archive used until the first local save |
-| `~/.sugar-scraper/data/links.txt` | plain newest-first URL list, one per line |
-| `~/.sugar-scraper/data/links.csv` | same data as a spreadsheet |
+| `~/.sugar-scraper/data/<username>/links.json` | per-account newest-first list with timestamps |
+| `~/.sugar-scraper/data/<username>/links.txt` | plain newest-first URL list, one per line |
+| `~/.sugar-scraper/data/<username>/links.csv` | same data as a spreadsheet |
+| `~/.sugar-scraper/data/state.json` | last account used (CLI default) |
+| `sugarscraper/seed/links.json` | bundled archive used until `angelina.zhq` is first saved |
 | `./downloads/` | downloaded `.mp4` files (`-o` to change) |
 
 Override the app directory with `SUGARSCRAPER_HOME` and the download directory with

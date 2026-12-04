@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -292,14 +293,40 @@ class App:
             fg=SUCCESS,
             font=(self.font_family, 9),
         ).pack(side="left", padx=(10, 6), pady=8)
-        self.profile_label = tk.Label(
+        tk.Label(
             profile,
-            text=f"@{self.username}",
+            text="@",
+            bg=CARD_ALT,
+            fg=MUTED,
+            font=(self.font_family, 10, "bold"),
+        ).pack(side="left", pady=8)
+        self.username_var = tk.StringVar(value=self.username)
+        self.profile_entry = tk.Entry(
+            profile,
+            textvariable=self.username_var,
             bg=CARD_ALT,
             fg=TEXT,
+            insertbackground=ACCENT,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            width=14,
             font=(self.font_family, 10, "bold"),
         )
-        self.profile_label.pack(side="left", pady=8)
+        self.profile_entry.pack(side="left", fill="x", expand=True, pady=8)
+        self.profile_entry.bind("<Return>", self._on_username_submit)
+        self.profile_entry.bind("<KP_Enter>", self._on_username_submit)
+        self.profile_load_button = self._button(
+            profile,
+            "Load",
+            self._on_username_submit,
+            kind="ghost",
+            anchor="center",
+        )
+        self.profile_load_button.configure(
+            padx=6, pady=2, font=(self.font_family, 8, "bold")
+        )
+        self.profile_load_button.pack(side="right", padx=(4, 6), pady=6)
 
         self._separator(inner).pack(fill="x", pady=(0, 14))
         tk.Label(
@@ -700,23 +727,66 @@ class App:
     def refresh(self) -> None:
         self._thumb_cache.clear()
         self._preview_cache.clear()
-        payload = store.load()
+        payload = store.load(self.username)
         if not payload:
             self.rows = []
             self.checked.clear()
+            self.username_var.set(self.username)
             self._render_rows()
             self._update_preview()
-            self.log_line("No links saved yet. Use Sync or `sugar scrape` first.")
+            self.log_line(
+                f"No reels saved for @{self.username} yet. "
+                "Use Sync to pull them."
+            )
             return
 
-        self.username = payload.get("username") or self.username
-        self.profile_label.config(text=f"@{self.username}")
+        self.username = str(payload.get("username") or self.username)
+        self.username_var.set(self.username)
         self.rows = payload.get("reels", [])
         valid = {str(record.get("shortcode") or "") for record in self.rows}
         valid.discard("")
         self.checked &= valid
         self._render_rows()
         self._update_preview()
+
+    @staticmethod
+    def _normalize_handle(raw: str) -> str:
+        value = (raw or "").strip()
+        if not value:
+            return ""
+        value = re.sub(
+            r"^https?://(?:www\.)?instagram\.com/", "", value, flags=re.IGNORECASE
+        )
+        value = value.split("?", 1)[0]
+        value = value.strip("/")
+        if "/" in value:
+            value = value.split("/", 1)[0]
+        return value.lstrip("@").strip()
+
+    def _apply_username(self) -> bool:
+        """Read the handle field and switch the active account if it changed."""
+        handle = self._normalize_handle(self.username_var.get())
+        if not re.fullmatch(r"[A-Za-z0-9._]{1,30}", handle):
+            self.username_var.set(self.username)
+            self.log_line(
+                "Enter an Instagram handle like @angelina.zhq "
+                "(or paste the profile URL)."
+            )
+            return False
+        changed = handle.lower() != self.username.lower()
+        self.username = handle
+        self.username_var.set(handle)
+        if changed:
+            self.checked.clear()
+            self.log_line(f"Switched to @{handle}.")
+        return True
+
+    def _on_username_submit(self, _event: tk.Event | None = None) -> str | None:
+        if self.busy:
+            return "break"
+        if self._apply_username():
+            self.refresh()
+        return "break"
 
     def _on_search(self) -> None:
         self._render_rows()
@@ -1264,6 +1334,7 @@ class App:
             self.login_button,
             self.sync_button,
             self.sync_download_button,
+            self.profile_load_button,
             self.refresh_button,
             self.sort_button,
             self.select_all_button,
@@ -1283,6 +1354,10 @@ class App:
         state = "disabled" if busy else "normal"
         for button in self._buttons():
             button.configure(state=state)
+        try:
+            self.profile_entry.configure(state=state)
+        except tk.TclError:
+            pass
         if not busy:
             self._update_action_states()
             self._schedule_visible_previews()
@@ -1444,12 +1519,24 @@ class App:
     # --------------------------------------------------------------------- sync
 
     def on_sync(self) -> None:
-        self._run(lambda: self._sync(download=False))
+        previous = self.username
+        if not self._apply_username():
+            return
+        if self.username != previous:
+            self.refresh()
+        username = self.username
+        self._run(lambda: self._sync(username, download=False))
 
     def on_sync_download(self) -> None:
-        self._run(lambda: self._sync(download=True))
+        previous = self.username
+        if not self._apply_username():
+            return
+        if self.username != previous:
+            self.refresh()
+        username = self.username
+        self._run(lambda: self._sync(username, download=True))
 
-    def _sync(self, *, download: bool) -> None:
+    def _sync(self, username: str, *, download: bool) -> None:
         if not self._has_any_session():
             self.post_log(
                 "Not logged in. Click Login, or log in at instagram.com in Firefox, then retry."
@@ -1459,10 +1546,10 @@ class App:
         session = firefox.find_session()
         if session is not None:
             self.post_log(f"Using the Instagram session from Firefox: {session.profile}")
-        payload = store.load()
+        payload = store.load(username)
         known = store.shortcodes(payload)
         browser.ensure_dirs()
-        self.post_log("Looking for new reels...")
+        self.post_log(f"Looking for new reels from @{username}...")
         with browser.browser_context(
             headless=False,
             engine="firefox",
@@ -1476,25 +1563,25 @@ class App:
                 return
             reels = collect.collect_reels(
                 ctx,
-                self.username,
+                username,
                 known=known,
                 stop_on_known=True,
             )
 
         if not reels:
             if download:
-                self.post_log("No new reels found. Nothing to download.")
+                self.post_log(f"No new reels for @{username}. Nothing to download.")
             else:
-                self.post_log("No new reels found. Nothing to save.")
+                self.post_log(f"No new reels for @{username}. Nothing to save.")
             return
 
-        store.save(reels, self.username, merge=True)
+        store.save(reels, username, merge=True)
         records = [reel.to_dict() for reel in reels]
-        self.post_log(f"Found {len(reels)} new reel(s).")
-        payload = store.load()
+        self.post_log(f"Found {len(reels)} new reel(s) for @{username}.")
+        payload = store.load(username)
         if payload:
             total = payload.get("count", len(payload.get("reels", [])))
-            self.post_log(f"Archive now has {total} reels.")
+            self.post_log(f"Archive for @{username} now has {total} reels.")
         self.queue.put(("refresh", None))
 
         if download:
