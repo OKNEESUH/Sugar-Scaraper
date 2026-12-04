@@ -181,16 +181,20 @@ def app_launch_command() -> list[str]:
     return [str(executable), "-m", "sugarscraper.gui"]
 
 
-def _powershell_exe() -> str:
-    """Prefer the absolute PowerShell path so a stripped PATH cannot break the update."""
-    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
-    candidate = Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+def _helper_python() -> str:
+    """Prefer pythonw.exe so the detached helper never flashes a console."""
+    executable = Path(sys.executable)
+    pythonw = executable.with_name("pythonw.exe")
     try:
-        if candidate.is_file():
-            return str(candidate)
+        if pythonw.is_file():
+            return str(pythonw)
     except OSError:
         pass
-    return "powershell.exe"
+    return str(executable)
+
+
+def _update_log_path() -> Path:
+    return Path(tempfile.gettempdir()) / "sugarScraper-update.log"
 
 
 def _launch_log(message: str) -> None:
@@ -212,169 +216,50 @@ def _file_size(path: Path) -> int:
 
 
 def launch_installer(installer: Path, *, version: str = "") -> Path:
-    """Start a detached helper that installs the update and relaunches this app."""
+    """Start a detached Python helper that installs the update and relaunches this app."""
     if sys.platform != "win32":
         raise UpdateError("Automatic updates are only supported on Windows.")
     if not installer.is_file():
         raise UpdateError(f"Installer not found: {installer}")
 
     command = app_launch_command()
-    app_exe = command[0]
-    app_args = subprocess.list2cmdline(command[1:]) if len(command) > 1 else ""
+    app_cmd = json.dumps(command)
     app_python = str(Path(sys.executable))
-    try:
-        app_dir = str(Path(app_exe).resolve().parents[2])
-    except (IndexError, OSError):
-        app_dir = ""
+    helper_python = _helper_python()
 
     _launch_log(
         "launch "
         f"installer={installer} size={_file_size(installer)} version={version!r} "
-        f"app_exe={app_exe} app_python={app_python} app_dir={app_dir} pid={os.getpid()}"
+        f"app_cmd={app_cmd} app_python={app_python} pid={os.getpid()}"
     )
 
-    script = Path(tempfile.gettempdir()) / f"sugarScraper-update-{installer.stem}.ps1"
-    script.write_text(
-        "\n".join(
-            [
-                "param(",
-                "    [Parameter(Mandatory = $true)][string]$Installer,",
-                "    [string]$AppExe = '',",
-                "    [string]$AppArgs = '',",
-                "    [string]$AppPython = '',",
-                "    [string]$AppVersion = '',",
-                "    [int]$AppPid = 0",
-                ")",
-                "$log = Join-Path $env:TEMP 'sugarScraper-update.log'",
-                "\"Update started $(Get-Date -Format o)\" | Set-Content -Path $log -Encoding UTF8",
-                "\"Installer: $Installer\" | Add-Content -Path $log -Encoding UTF8",
-                "if ($AppPid -gt 0) {",
-                "    $deadline = (Get-Date).AddSeconds(30)",
-                "    while ((Get-Date) -lt $deadline) {",
-                "        if (-not (Get-Process -Id $AppPid -ErrorAction SilentlyContinue)) { break }",
-                "        Start-Sleep -Milliseconds 250",
-                "    }",
-                "    \"App exited at $((Get-Date -Format o))\" | Add-Content -Path $log -Encoding UTF8",
-                "}",
-                "Start-Sleep -Milliseconds 1500",
-                "$installerArgs = @(",
-                "    '/VERYSILENT'",
-                "    '/NORESTART'",
-                "    '/SUPPRESSMSGBOXES'",
-                "    '/CLOSEAPPLICATIONS'",
-                "    '/FORCECLOSEAPPLICATIONS'",
-                "    '/LOG'",
-                ")",
-                "$exitCode = 1",
-                "$installed = ''",
-                "$appDir = ''",
-                "if ($AppExe) {",
-                "    $appDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $AppExe))",
-                "}",
-                "if ((-not $appDir) -and $AppPython) {",
-                "    $appDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $AppPython))",
-                "}",
-                "function Get-InstalledVersion {",
-                "    if ($AppPython -and (Test-Path $AppPython)) {",
-                "        try {",
-                "            return (& $AppPython -c "
-                "\"import sugarscraper; print(sugarscraper.__version__)\" "
-                "2>$null | Out-String).Trim()",
-                "        } catch { return '' }",
-                "    }",
-                "    return ''",
-                "}",
-                "try {",
-                "    $process = Start-Process -FilePath $Installer "
-                "-ArgumentList $installerArgs -Wait -PassThru",
-                "    $exitCode = $process.ExitCode",
-                "    \"Installer exit code: $exitCode\" | Add-Content -Path $log -Encoding UTF8",
-                "    $installed = Get-InstalledVersion",
-                "    \"Installed version after installer: $installed\" "
-                "| Add-Content -Path $log -Encoding UTF8",
-                "    $setupScript = Join-Path $appDir 'tools\\setup-env.ps1'",
-                "    if ($AppVersion -and ($installed -ne $AppVersion) -and (Test-Path $setupScript)) {",
-                "        \"Re-running setup-env.ps1 to finish the upgrade...\" "
-                "| Add-Content -Path $log -Encoding UTF8",
-                "        try {",
-                "            & \"$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" "
-                "-NoProfile -ExecutionPolicy Bypass -File \"$setupScript\" "
-                "-AppDir \"$appDir\" -AppVersion \"$AppVersion\"",
-                "            \"setup-env exit code: $LASTEXITCODE\" "
-                "| Add-Content -Path $log -Encoding UTF8",
-                "        } catch {",
-                "            $_ | Out-String | Add-Content -Path $log -Encoding UTF8",
-                "        }",
-                "        $installed = Get-InstalledVersion",
-                "        \"Installed version after setup-env: $installed\" "
-                "| Add-Content -Path $log -Encoding UTF8",
-                "    }",
-                "    if ($AppVersion -and $installed -ne $AppVersion) {",
-                "        \"Update verification failed; expected $AppVersion\" "
-                "| Add-Content -Path $log -Encoding UTF8",
-                "        try {",
-                "            Add-Type -AssemblyName System.Windows.Forms",
-                "            [System.Windows.Forms.MessageBox]::Show("
-                "\"sugarScraper did not finish updating.`n`nExpected $AppVersion, "
-                "found '$installed'.`n`nSee $log`nand $appDir\\setup.log\", "
-                "'sugarScraper update', 'OK', 'Warning') | Out-Null",
-                "        } catch { }",
-                "    }",
-                "} catch {",
-                "    $_ | Out-String | Add-Content -Path $log -Encoding UTF8",
-                "    try {",
-                "        Add-Type -AssemblyName System.Windows.Forms",
-                "        [System.Windows.Forms.MessageBox]::Show("
-                "\"sugarScraper could not run the updater.`n`nSee $log\", "
-                "'sugarScraper update', 'OK', 'Error') | Out-Null",
-                "    } catch { }",
-                "} finally {",
-                "    if ($AppExe -and (Test-Path $AppExe)) {",
-                "        if ($AppArgs) {",
-                "            Start-Process -FilePath $AppExe -ArgumentList $AppArgs",
-                "        } else {",
-                "            Start-Process -FilePath $AppExe",
-                "        }",
-                "    }",
-                "}",
-                "exit $exitCode",
-                "",
-            ]
-        ),
-        encoding="utf-8-sig",
-    )
-
-    _launch_log(f"helper_script={script}")
     flags = getattr(subprocess, "DETACHED_PROCESS", 0)
     flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    powershell = _powershell_exe()
     try:
         process = subprocess.Popen(
             [
-                powershell,
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(script),
-                "-Installer",
+                helper_python,
+                "-m",
+                "sugarscraper.update_helper",
+                "--installer",
                 str(installer),
-                "-AppExe",
-                app_exe,
-                "-AppArgs",
-                app_args,
-                "-AppPython",
+                "--app-cmd",
+                app_cmd,
+                "--app-python",
                 app_python,
-                "-AppVersion",
+                "--app-version",
                 version,
-                "-AppPid",
+                "--app-pid",
                 str(os.getpid()),
             ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             close_fds=True,
             creationflags=flags,
         )
     except OSError as exc:
         _launch_log(f"helper_launch_failed={exc}")
         raise UpdateError(f"Could not start the installer: {exc}") from exc
-    _launch_log(f"helper_started pid={process.pid} powershell={powershell}")
-    return script
+    _launch_log(f"helper_started pid={process.pid} python={helper_python}")
+    return _update_log_path()

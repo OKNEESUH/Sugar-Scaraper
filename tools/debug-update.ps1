@@ -48,17 +48,54 @@ Add-Line ("architecture: " + $env:PROCESSOR_ARCHITECTURE)
 Add-Line ("temp: " + $env:TEMP)
 
 Add-Section "Install layout"
-$appDir = Join-Path $env:LOCALAPPDATA "Programs\sugarScraper"
-if (-not (Test-Path $appDir)) {
-    if ($PSCommandPath) {
-        $here = Split-Path -Parent $PSCommandPath
-        if (Test-Path (Join-Path $here "venv")) {
-            $appDir = Split-Path -Parent $here
+$candidates = New-Object System.Collections.Generic.List[string]
+$regKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0F7E2A-4F1C-4D3B-9A6E-2C8D5B1E7F90}_is1"
+try {
+    $regInfo = Get-ItemProperty -Path $regKey -ErrorAction Stop
+    if ($regInfo.InstallLocation) { $candidates.Add([string]$regInfo.InstallLocation) }
+} catch {}
+$candidates.Add((Join-Path $env:LOCALAPPDATA "Programs\sugarScraper"))
+$candidates.Add((Join-Path $env:USERPROFILE "sugarScraper"))
+$candidates.Add("C:\Program Files\sugarScraper")
+$candidates.Add("C:\Program Files (x86)\sugarScraper")
+if ($PSCommandPath) {
+    $here = Split-Path -Parent $PSCommandPath
+    $candidates.Add((Split-Path -Parent $here))
+}
+try {
+    Get-Process -Name "sugar-gui","python","pythonw" -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($_.Path -and $_.Path -like "*sugarScraper*") {
+            $candidates.Add((Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $_.Path))))
         }
     }
+} catch {}
+
+$appDir = ""
+foreach ($candidate in $candidates) {
+    if (-not $candidate) { continue }
+    $venv = Join-Path $candidate "venv\Scripts\python.exe"
+    $app = Join-Path $candidate "app\sugarscraper"
+    if ((Test-Path $venv) -or (Test-Path $app)) {
+        $appDir = $candidate
+        break
+    }
 }
+if (-not $appDir) {
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) { $appDir = $candidate; break }
+    }
+}
+if (-not $appDir) { $appDir = Join-Path $env:LOCALAPPDATA "Programs\sugarScraper" }
+
 Add-Line ("install dir: " + $appDir)
 Add-Line ("exists: " + (Test-Path $appDir))
+Add-Line "candidates examined:"
+foreach ($candidate in $candidates) {
+    if (-not $candidate) { continue }
+    $venv = Join-Path $candidate "venv\Scripts\python.exe"
+    $app = Join-Path $candidate "app\sugarscraper"
+    Add-Line ("  " + $candidate + "  exists=" + (Test-Path $candidate) + " venv=" + (Test-Path $venv) + " app=" + (Test-Path $app))
+}
 
 $venvPy = Join-Path $appDir "venv\Scripts\python.exe"
 $guiExe = Join-Path $appDir "venv\Scripts\sugar-gui.exe"
