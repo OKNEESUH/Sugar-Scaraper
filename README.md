@@ -91,7 +91,7 @@ sugar download -u some.friend 1
 
 The app still opens on `angelina.zhq` by default; type a different handle to view or sync
 it. In the GUI, typing a handle and pressing Enter (or **Load**) shows that account's
-saved reels, and **Sync new reels** / **Sync + Download** pulls them.
+saved reels, and **Sync new reels** pulls them.
 
 `sugar scrape --headless` runs the collector without a window. Headful is more reliable
 when Instagram throws a challenge.
@@ -226,12 +226,10 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
 
 - **Login** opens Playwright's Firefox for a manual login and waits until the session is
   saved. Use this if Firefox has no Instagram session.
-- **Sync** walks the reels newest-first, stops at the first shortcode already in the
-  archive, and merges only the new links into
-  `%USERPROFILE%\.sugar-scraper\data\links.json`. It also fetches compressed cover
-  images for the new reels.
-- **Sync + Download** does the same and downloads only the new links. If there are none,
-  it reports that and downloads nothing.
+- **Sync new reels** walks the reels newest-first, stops at the first shortcode already
+  in the archive, and merges only the new links into
+  `%USERPROFILE%\.sugar-scraper\data\<handle>\links.json`. It also fetches compressed
+  cover images for the new reels. Downloading is a separate step below.
 - **Fetch previews** forces a full backfill of cover images for old or bundled reels.
   The seed archive intentionally ships without images. Visible rows load automatically
   in the background, and the selected reel gets its preview as soon as you click it.

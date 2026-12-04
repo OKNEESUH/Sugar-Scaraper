@@ -339,15 +339,12 @@ class App:
             anchor="w",
         ).pack(fill="x", pady=(0, 8))
 
-        self.sync_download_button = self._button(
+        self.sync_button = self._button(
             inner,
-            "Sync + Download",
-            self.on_sync_download,
+            "Sync new reels",
+            self.on_sync,
             kind="primary",
         )
-        self.sync_download_button.pack(fill="x", pady=(0, 6))
-
-        self.sync_button = self._button(inner, "Sync new reels", self.on_sync)
         self.sync_button.pack(fill="x", pady=(0, 6))
 
         self.login_button = self._button(
@@ -1352,7 +1349,6 @@ class App:
         buttons = [
             self.login_button,
             self.sync_button,
-            self.sync_download_button,
             self.profile_load_button,
             self.refresh_button,
             self.sort_button,
@@ -1545,18 +1541,9 @@ class App:
         if self.username != previous:
             self.refresh()
         username = self.username
-        self._run(lambda: self._sync(username, download=False))
+        self._run(lambda: self._sync(username))
 
-    def on_sync_download(self) -> None:
-        previous = self.username
-        if not self._apply_username():
-            return
-        if self.username != previous:
-            self.refresh()
-        username = self.username
-        self._run(lambda: self._sync(username, download=True))
-
-    def _sync(self, username: str, *, download: bool) -> None:
+    def _sync(self, username: str) -> None:
         if not self._has_any_session():
             self.post_log(
                 "Not logged in. Click Login, or log in at instagram.com in Firefox, then retry."
@@ -1598,10 +1585,7 @@ class App:
             self.post_log(f"Found {len(reels)} new reel(s) for @{username}.")
 
         if not reels and not pulled:
-            if download:
-                self.post_log(f"No new reels for @{username}. Nothing to download.")
-            else:
-                self.post_log(f"No new reels for @{username}. Nothing to save.")
+            self.post_log(f"No new reels for @{username}. Nothing to save.")
             return
 
         total = self._archive_total(username)
@@ -1612,8 +1596,6 @@ class App:
         fresh = pulled + [reel.to_dict() for reel in reels]
         if fresh:
             self._publish_shared(username)
-            if download:
-                self._download_records(fresh, username=username)
             self._fetch_thumbnail_records(fresh)
 
     def _pull_shared(
