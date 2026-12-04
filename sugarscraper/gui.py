@@ -58,6 +58,7 @@ class App:
         self.busy = False
         self.rows: list[dict[str, Any]] = []
         self.username = DEFAULT_USERNAME
+        self.sort_desc = True
         self.update_available: updater.Release | None = None
         self.update_button: tk.Button | None = None
         self.installed = updater.is_installed()
@@ -446,11 +447,20 @@ class App:
         top.pack(fill="x", padx=16, pady=(12, 9))
         tk.Label(
             top,
-            text="NEWEST FIRST",
+            text="SORT",
             bg=CARD_BG,
             fg=MUTED,
             font=(self.font_family, 8, "bold"),
-        ).pack(side="left")
+        ).pack(side="left", padx=(0, 6))
+        self.sort_button = self._button(
+            top,
+            "Newest first",
+            self.toggle_sort,
+            kind="ghost",
+            anchor="center",
+        )
+        self.sort_button.configure(padx=8, pady=2, font=(self.font_family, 8, "bold"))
+        self.sort_button.pack(side="left")
         self.list_hint = tk.Label(
             top,
             text="",
@@ -676,6 +686,32 @@ class App:
         self._render_rows()
         self._update_preview()
 
+    def toggle_sort(self) -> None:
+        self.sort_desc = not self.sort_desc
+        self.sort_button.configure(
+            text="Newest first" if self.sort_desc else "Oldest first"
+        )
+        self._render_rows()
+        self._update_preview()
+
+    def _ordered_rows(self) -> list[tuple[int, dict[str, Any]]]:
+        indexed = list(enumerate(self.rows))
+        dated = [
+            (index, record)
+            for index, record in indexed
+            if isinstance(record.get("taken_at"), (int, float))
+        ]
+        undated = [
+            (index, record)
+            for index, record in indexed
+            if not isinstance(record.get("taken_at"), (int, float))
+        ]
+        dated.sort(
+            key=lambda item: float(item[1]["taken_at"]),
+            reverse=self.sort_desc,
+        )
+        return dated + undated
+
     def _on_select(self, _event: tk.Event | None = None) -> None:
         self._update_preview()
         self._queue_selected_preview()
@@ -693,7 +729,7 @@ class App:
         self._code_to_iid = {}
         query = self.search_var.get().strip().lower()
         shown = 0
-        for index, record in enumerate(self.rows):
+        for index, record in self._ordered_rows():
             haystack = " ".join(
                 str(record.get(key) or "")
                 for key in ("url", "posted_at", "shortcode")
@@ -1100,6 +1136,7 @@ class App:
             self.sync_button,
             self.sync_download_button,
             self.refresh_button,
+            self.sort_button,
             self.fetch_previews_button,
             self.open_downloads_button,
             self.download_button,

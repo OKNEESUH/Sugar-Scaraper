@@ -184,6 +184,8 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
 - **Fetch previews** forces a full backfill of cover images for old or bundled reels.
   The seed archive intentionally ships without images. Visible rows load automatically
   in the background, and the selected reel gets its preview as soon as you click it.
+- **Sort** toggles the list between newest-first and oldest-first. It only changes the
+  view; the stored archive and download indexes stay the same.
 - **Download selected** downloads any rows you select (Ctrl/Shift-click for several).
 - **Check for updates** checks GitHub Releases; the app also checks automatically on
   launch and offers to install a newer version.
@@ -191,7 +193,8 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
 
 The right-hand preview pane shows the compressed cover for the selected reel. The
 list itself shows a 48x72 thumbnail; selecting a row loads the larger preview. Use the
-search box to filter the archive by URL, shortcode or date.
+search box to filter the archive by URL, shortcode or date. The `#` column stays as
+the archive index: 1 is always the newest reel, even when the view is oldest-first.
 
 `install.bat` is idempotent; run it again after updating the folder. Portable copies do
 not auto-update; replace the folder, then run `install.bat` again. If the GUI exits
