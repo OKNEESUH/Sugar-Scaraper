@@ -1,8 +1,9 @@
-"""Playwright helpers: persistent profiles, Firefox cookie import, cookie export."""
+"""  """"""Playwright helpers: persistent profiles, Firefox cookie import, cookie export."""
 
 from __future__ import annotations
 
 import os
+import re
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,6 +19,23 @@ COOKIE_FILE = APP_DIR / "cookies.txt"
 DATA_DIR = APP_DIR / "data"
 THUMBNAIL_DIR = APP_DIR / "thumbnails"
 DOWNLOAD_DIR = Path(os.environ.get("SUGARSCRAPER_DOWNLOADS", Path.cwd() / "downloads"))
+
+_SAFE_DIR = re.compile(r"[^a-z0-9._-]+")
+
+
+def account_slug(username: str) -> str:
+    cleaned = _SAFE_DIR.sub("_", (username or "").strip().lower()).strip("_")
+    return cleaned or "account"
+
+
+def account_download_root(username: str) -> Path:
+    """Per-account folder under the downloads root."""
+    return DOWNLOAD_DIR / account_slug(username)
+
+
+def account_download_dir(username: str, *, audio: bool = False) -> Path:
+    """Video goes to <user>/video, audio to <user>/audio."""
+    return account_download_root(username) / ("audio" if audio else "video")
 
 _VIEWPORT = {"width": 1280, "height": 900}
 _CHROME_ARGS = ["--disable-blink-features=AutomationControlled"]

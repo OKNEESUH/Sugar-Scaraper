@@ -9,7 +9,13 @@ class DownloadFailed(RuntimeError):
     pass
 
 
-def download(url: str, out_dir: Path, cookiefile: Path | None = None) -> Path:
+def download(
+    url: str,
+    out_dir: Path,
+    cookiefile: Path | None = None,
+    *,
+    audio: bool = False,
+) -> Path:
     try:
         import yt_dlp
     except ImportError as exc:
@@ -18,14 +24,24 @@ def download(url: str, out_dir: Path, cookiefile: Path | None = None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     options: dict[str, object] = {
         "outtmpl": {"default": str(out_dir / "%(id)s.%(ext)s")},
-        "format": "mp4/bestvideo*+bestaudio/best",
-        "merge_output_format": "mp4",
         "noplaylist": True,
         "restrictfilenames": True,
         "overwrites": False,
         "quiet": True,
         "no_warnings": True,
     }
+    if audio:
+        options["format"] = "bestaudio/best"
+        options["postprocessors"] = [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }
+        ]
+    else:
+        options["format"] = "mp4/bestvideo*+bestaudio/best"
+        options["merge_output_format"] = "mp4"
     try:
         import imageio_ffmpeg
 
@@ -44,6 +60,11 @@ def download(url: str, out_dir: Path, cookiefile: Path | None = None) -> Path:
 
         if not info:
             raise DownloadFailed("yt-dlp returned no metadata for this URL.")
+
+        if audio:
+            target = out_dir / f"{info.get('id')}.mp3"
+            if target.exists():
+                return target
 
         requested = info.get("requested_downloads") or []
         if requested and requested[0].get("filepath"):

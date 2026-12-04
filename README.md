@@ -76,6 +76,7 @@ sugar download            # interactive picker
 sugar download 1          # newest
 sugar download 1-5        # five most recent
 sugar download all        # everything
+sugar download 1 --audio  # audio only (mp3)
 sugar download https://www.instagram.com/angelina.zhq/reel/DgdAa94Rnv5/
 ```
 
@@ -237,7 +238,9 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
 - **Sort** toggles the list between newest-first and oldest-first. It only changes the
   view; the stored archive and download indexes stay the same.
 - **Select all / Clear** work on the rows currently shown. The checkbox column marks
-  individual reels, and **Download checked (N)** downloads every marked reel.
+  individual reels. **Download checked (N)** saves video; **Download audio** saves just
+  the audio as mp3. Downloads go to `downloads/<handle>/video` and
+  `downloads/<handle>/audio`, so each account has its own folder.
 - **Download selected** downloads checked rows; if none are checked, it falls back to
   normal Ctrl/Shift row selection.
 - **Check for updates** checks GitHub Releases; the app also checks automatically on
@@ -277,10 +280,11 @@ On Linux/Nix, the same UI is available with `sugar-gui` or
 | `~/.sugar-scraper/data/state.json` | last account used (CLI default) |
 | `~/.sugar-scraper/remote.json` | optional shared-feed URL and publish key |
 | `sugarscraper/seed/links.json` | bundled archive used until `angelina.zhq` is first saved |
-| `./downloads/` | downloaded `.mp4` files (`-o` to change) |
+| `./downloads/<username>/video/` | downloaded `.mp4` files, one folder per account |
+| `./downloads/<username>/audio/` | downloaded `.mp3` audio, one folder per account |
 
 Override the app directory with `SUGARSCRAPER_HOME` and the download directory with
-`SUGARSCRAPER_DOWNLOADS`.
+`SUGARSCRAPER_DOWNLOADS`. On the CLI, `-o` overrides the per-account folder.
 
 ## How the ordering works
 

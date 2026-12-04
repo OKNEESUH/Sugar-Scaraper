@@ -657,6 +657,15 @@ class App:
         self.download_button.pack(fill="x", pady=(0, 6))
         self.download_button.configure(state="disabled")
 
+        self.download_audio_button = self._button(
+            buttons,
+            "Download audio",
+            self.on_download_audio,
+            anchor="center",
+        )
+        self.download_audio_button.pack(fill="x", pady=(0, 6))
+        self.download_audio_button.configure(state="disabled")
+
         self.preview_fetch_button = self._button(
             buttons,
             "Fetch preview",
@@ -1094,6 +1103,13 @@ class App:
                 else "Download selected"
             )
         )
+        self.download_audio_button.configure(
+            text=(
+                f"Download audio ({len(self.checked)})"
+                if self.checked
+                else "Download audio"
+            )
+        )
 
     def _update_action_states(self) -> None:
         if self.busy:
@@ -1101,7 +1117,9 @@ class App:
         selection = self.tree.selection()
         has_selection = bool(selection)
         has_targets = has_selection or bool(self.checked)
-        self.download_button.configure(state="normal" if has_targets else "disabled")
+        target_state = "normal" if has_targets else "disabled"
+        self.download_button.configure(state=target_state)
+        self.download_audio_button.configure(state=target_state)
         self.open_button.configure(state="normal" if has_selection else "disabled")
 
         selected_has_preview = False
@@ -1343,6 +1361,7 @@ class App:
             self.fetch_previews_button,
             self.open_downloads_button,
             self.download_button,
+            self.download_audio_button,
             self.preview_fetch_button,
             self.open_button,
         ]
@@ -1594,7 +1613,7 @@ class App:
         if fresh:
             self._publish_shared(username)
             if download:
-                self._download_records(fresh)
+                self._download_records(fresh, username=username)
             self._fetch_thumbnail_records(fresh)
 
     def _pull_shared(
@@ -1781,7 +1800,21 @@ class App:
                 "Check one or more rows, or select rows with Ctrl/Shift.",
             )
             return
-        self._run(lambda: self._download_records(selected))
+        account = self.username
+        self._run(lambda: self._download_records(selected, username=account))
+
+    def on_download_audio(self) -> None:
+        selected = self._download_targets()
+        if not selected:
+            messagebox.showinfo(
+                "sugarScraper",
+                "Check one or more rows, or select rows with Ctrl/Shift.",
+            )
+            return
+        account = self.username
+        self._run(
+            lambda: self._download_records(selected, username=account, audio=True)
+        )
 
     def on_double_click(self, event: tk.Event) -> None:
         if self.tree.identify_column(event.x) == "#1":
@@ -1794,7 +1827,8 @@ class App:
             record = self.rows[int(iid)]
         except (IndexError, ValueError):
             return
-        self._run(lambda: self._download_records([record]))
+        account = self.username
+        self._run(lambda: self._download_records([record], username=account))
 
     def on_open_reel(self) -> None:
         selection = self.tree.selection()
@@ -1804,8 +1838,15 @@ class App:
         if url:
             webbrowser.open(str(url))
 
-    def _download_records(self, records: list[dict[str, Any]]) -> None:
-        out_dir = browser.DOWNLOAD_DIR
+    def _download_records(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        username: str | None = None,
+        audio: bool = False,
+    ) -> None:
+        account = username or self.username
+        out_dir = browser.account_download_dir(account, audio=audio)
         out_dir.mkdir(parents=True, exist_ok=True)
         cookie = self._cookie_file()
         if cookie is not None:
@@ -1813,21 +1854,24 @@ class App:
         else:
             self.post_log("No Instagram cookies found; trying an anonymous download.")
 
+        kind = "audio" if audio else "video"
         failures = 0
         for record in records:
             url = record.get("url")
             if not url:
                 continue
-            self.post_log(f"Downloading {url}")
+            self.post_log(f"Downloading {kind}: {url}")
             try:
-                path = downloader.download(str(url), out_dir, cookie)
+                path = downloader.download(str(url), out_dir, cookie, audio=audio)
                 self.post_log(f"  saved to {path}")
             except downloader.DownloadFailed as exc:
                 failures += 1
                 self.post_log(f"  failed: {exc}")
 
         succeeded = len(records) - failures
-        self.post_log(f"Done. {succeeded} succeeded, {failures} failed. Folder: {out_dir}")
+        self.post_log(
+            f"Done ({kind}). {succeeded} succeeded, {failures} failed. Folder: {out_dir}"
+        )
 
     def _cookie_file(self) -> Path | None:
         if browser.COOKIE_FILE.exists():
@@ -1841,7 +1885,7 @@ class App:
         return browser.write_netscape(session.cookies, browser.COOKIE_FILE)
 
     def open_downloads(self) -> None:
-        path = browser.DOWNLOAD_DIR
+        path = browser.account_download_root(self.username)
         path.mkdir(parents=True, exist_ok=True)
         try:
             if sys.platform == "win32":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -80,6 +81,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fetch.add_argument("-u", "--username", default=None, help="Account to use (default: last used)")
     fetch.add_argument("-o", "--output", default=None, help="Output directory")
+    fetch.add_argument(
+        "--audio",
+        action="store_true",
+        help="Download only the audio (mp3) into the account's audio folder",
+    )
     fetch.set_defaults(func=cmd_download)
 
     return parser
@@ -116,7 +122,11 @@ def cmd_run(args: argparse.Namespace) -> None:
         print("No new reels. Nothing to download.")
         return
 
-    out_dir = Path(args.output).expanduser() if args.output else browser.DOWNLOAD_DIR
+    out_dir = (
+        Path(args.output).expanduser()
+        if args.output
+        else browser.account_download_dir(args.username)
+    )
     cookie = browser.COOKIE_FILE if browser.COOKIE_FILE.exists() else None
     if cookie is None:
         print("No exported cookies found; trying without a session (public reels often work).")
@@ -284,6 +294,9 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 def cmd_download(args: argparse.Namespace) -> None:
     payload = store.load(getattr(args, "username", None))
+    username = getattr(args, "username", None)
+    if not username and payload:
+        username = payload.get("username")
     if args.selection and args.selection.startswith("http"):
         urls = [args.selection]
     else:
@@ -302,12 +315,21 @@ def cmd_download(args: argparse.Namespace) -> None:
                 sys.exit("\nCancelled.")
             urls = select(raw or "1", reels)
 
-    out_dir = Path(args.output).expanduser() if args.output else browser.DOWNLOAD_DIR
+    if not username and urls:
+        match = re.search(r"instagram\.com/([^/]+)/reel/", urls[0])
+        if match:
+            username = match.group(1)
+
+    out_dir = (
+        Path(args.output).expanduser()
+        if args.output
+        else browser.account_download_dir(username or "unfiled", audio=args.audio)
+    )
     cookie = browser.COOKIE_FILE if browser.COOKIE_FILE.exists() else None
     if cookie is None:
         print("No exported cookies found; trying without a session (public reels often work).")
 
-    failures = download_many(urls, out_dir, cookie)
+    failures = download_many(urls, out_dir, cookie, audio=args.audio)
     if failures:
         print(
             f"\n{failures}/{len(urls)} download(s) failed. "
@@ -316,12 +338,18 @@ def cmd_download(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
-def download_many(urls: list[str], out_dir: Path, cookie: Path | None) -> int:
+def download_many(
+    urls: list[str],
+    out_dir: Path,
+    cookie: Path | None,
+    *,
+    audio: bool = False,
+) -> int:
     failures = 0
     for url in urls:
         print(f"\nDownloading {url}")
         try:
-            path = downloader.download(url, out_dir, cookie)
+            path = downloader.download(url, out_dir, cookie, audio=audio)
             print(f"  saved to {path}")
         except downloader.DownloadFailed as exc:
             failures += 1

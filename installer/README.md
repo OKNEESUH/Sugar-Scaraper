@@ -39,6 +39,6 @@ Installed copies check the latest release on launch and install it silently. The
 portable zip does not auto-update; rerun `install.bat` after replacing the folder.
 
 ```sh
-git tag -a v0.1.16 -m "sugarScraper v0.1.16"
-git push origin main v0.1.16
+git tag -a v0.1.17 -m "sugarScraper v0.1.17"
+git push origin main v0.1.17
 ```
