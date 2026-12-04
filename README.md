@@ -154,9 +154,12 @@ Windows reports a file in use.
 
 Automatic updates start with **v0.1.4**. Friends on v0.1.3 or older need one manual
 install of v0.1.4. Builds **v0.1.5 through v0.1.7** use the older update helper and
-should install **v0.1.8** manually once; after that, later releases update themselves.
-If an update does not finish, check `%TEMP%\sugarScraper-update.log` and the install
-directory's `setup.log`.
+should install **v0.1.8** manually once. Builds **v0.1.8 through v0.1.12** could try to
+upgrade while the app was still exiting, which left the app on the old version, so
+install **v0.1.13** manually once. From v0.1.13 on, the helper waits for the app to
+exit, re-runs the environment setup if the package version did not change, verifies the
+new version, and reports a dialog if it could not finish. If an update does not
+finish, check `%TEMP%\sugarScraper-update.log` and the install directory's `setup.log`.
 
 ### Portable zip (fallback)
 

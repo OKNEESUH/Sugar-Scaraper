@@ -208,11 +208,14 @@ def launch_installer(installer: Path, *, version: str = "") -> Path:
                 "\"Update started $(Get-Date -Format o)\" | Set-Content -Path $log -Encoding UTF8",
                 "\"Installer: $Installer\" | Add-Content -Path $log -Encoding UTF8",
                 "if ($AppPid -gt 0) {",
-                "    try {",
-                "        Wait-Process -Id $AppPid -Timeout 30 -ErrorAction SilentlyContinue",
-                "    } catch { }",
+                "    $deadline = (Get-Date).AddSeconds(30)",
+                "    while ((Get-Date) -lt $deadline) {",
+                "        if (-not (Get-Process -Id $AppPid -ErrorAction SilentlyContinue)) { break }",
+                "        Start-Sleep -Milliseconds 250",
+                "    }",
+                "    \"App exited at $((Get-Date -Format o))\" | Add-Content -Path $log -Encoding UTF8",
                 "}",
-                "Start-Sleep -Milliseconds 800",
+                "Start-Sleep -Milliseconds 1500",
                 "$installerArgs = @(",
                 "    '/VERYSILENT'",
                 "    '/NORESTART'",
@@ -225,19 +228,44 @@ def launch_installer(installer: Path, *, version: str = "") -> Path:
                 "if ($AppExe) {",
                 "    $appDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $AppExe))",
                 "}",
+                "if ((-not $appDir) -and $AppPython) {",
+                "    $appDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $AppPython))",
+                "}",
+                "function Get-InstalledVersion {",
+                "    if ($AppPython -and (Test-Path $AppPython)) {",
+                "        try {",
+                "            return (& $AppPython -c "
+                "\"import sugarscraper; print(sugarscraper.__version__)\" "
+                "2>$null | Out-String).Trim()",
+                "        } catch { return '' }",
+                "    }",
+                "    return ''",
+                "}",
                 "try {",
                 "    $process = Start-Process -FilePath $Installer "
                 "-ArgumentList $installerArgs -Wait -PassThru",
                 "    $exitCode = $process.ExitCode",
                 "    \"Installer exit code: $exitCode\" | Add-Content -Path $log -Encoding UTF8",
-                "    if ($AppPython -and (Test-Path $AppPython)) {",
+                "    $installed = Get-InstalledVersion",
+                "    \"Installed version after installer: $installed\" "
+                "| Add-Content -Path $log -Encoding UTF8",
+                "    $setupScript = Join-Path $appDir 'tools\\setup-env.ps1'",
+                "    if ($AppVersion -and ($installed -ne $AppVersion) -and (Test-Path $setupScript)) {",
+                "        \"Re-running setup-env.ps1 to finish the upgrade...\" "
+                "| Add-Content -Path $log -Encoding UTF8",
                 "        try {",
-                "            $installed = (& $AppPython -c "
-                "\"import sugarscraper; print(sugarscraper.__version__)\" "
-                "2>$null | Out-String).Trim()",
-                "        } catch { $installed = '' }",
+                "            & \"$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" "
+                "-NoProfile -ExecutionPolicy Bypass -File \"$setupScript\" "
+                "-AppDir \"$appDir\" -AppVersion \"$AppVersion\"",
+                "            \"setup-env exit code: $LASTEXITCODE\" "
+                "| Add-Content -Path $log -Encoding UTF8",
+                "        } catch {",
+                "            $_ | Out-String | Add-Content -Path $log -Encoding UTF8",
+                "        }",
+                "        $installed = Get-InstalledVersion",
+                "        \"Installed version after setup-env: $installed\" "
+                "| Add-Content -Path $log -Encoding UTF8",
                 "    }",
-                "    \"Installed version: $installed\" | Add-Content -Path $log -Encoding UTF8",
                 "    if ($AppVersion -and $installed -ne $AppVersion) {",
                 "        \"Update verification failed; expected $AppVersion\" "
                 "| Add-Content -Path $log -Encoding UTF8",
