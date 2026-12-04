@@ -19,9 +19,9 @@ from typing import Any
 
 from . import __version__, browser
 
-# After `wrangler deploy`, set this to your Worker origin, for example
-# "https://sugar-feed.example.workers.dev". Leave empty to disable sharing.
-DEFAULT_FEED_URL = ""
+# Deployed Worker that holds the GitHub token. Override with
+# SUGARSCRAPER_FEED_URL or ~/.sugar-scraper/remote.json; leave empty to disable.
+DEFAULT_FEED_URL = "https://sugar-feed.fishstall.net"
 
 CONFIG_NAME = "remote.json"
 USER_AGENT = f"sugarScraper/{__version__}"

@@ -134,7 +134,7 @@ already exist are skipped.
 
 ## Shared feed (optional)
 
-Friends can share one archive automatically. When sharing is configured, **every sync**
+Friends can share one archive automatically. Sharing is on by default; **every sync**
 first pulls the shared list for that handle and merges it into the local archive, then
 pushes the local archive back so the feed stays the union of everyone's finds. Dedupe is
 by shortcode, ordering stays newest-first, and an estimated date is replaced once an
@@ -152,11 +152,11 @@ flowchart TD
     F --> G[Other clients pull on their next sync]
 ```
 
-- Worker setup and deployment: [`worker/README.md`](worker/README.md).
-- Point clients at it with `SUGARSCRAPER_FEED_URL` or `~/.sugar-scraper/remote.json`
-  (`{"feed_url": "...", "key": "..."}`), or bake `DEFAULT_FEED_URL` in
-  `sugarscraper/remote.py` and cut a release.
-- Sharing is off unless configured; `SUGARSCRAPER_NO_REMOTE=1` disables it.
+- Worker setup and deployment (to run your own): [`worker/README.md`](worker/README.md).
+- The app ships pointing at `https://sugar-feed.fishstall.net`; override it with
+  `SUGARSCRAPER_FEED_URL` or `~/.sugar-scraper/remote.json`
+  (`{"feed_url": "...", "key": "..."}`).
+- Set `SUGARSCRAPER_NO_REMOTE=1` to disable sharing on a machine.
 - Pulls and publishes are best-effort: if the Worker is down, sync still works and the
   log says `Shared feed skipped` / `Share skipped`.
 - Feeds are per-account (`feeds/<username>.json`) and public, since the repo is public.

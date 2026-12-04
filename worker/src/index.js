@@ -62,7 +62,6 @@ async function handleGet(env, username) {
 
   const response = await fetch(raw, {
     headers: { "User-Agent": "sugarScraper-feed-worker" },
-    cf: { cacheTtl: 60, cacheEverything: true },
   });
 
   if (response.status === 404) {
@@ -76,7 +75,7 @@ async function handleGet(env, username) {
     status: 200,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "public, max-age=60",
+      "Cache-Control": "public, max-age=30",
       ...CORS,
     },
   });
