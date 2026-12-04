@@ -26,6 +26,7 @@ from . import (
     collect,
     download as downloader,
     firefox,
+    remote,
     store,
     thumbs,
     updater,
@@ -1546,7 +1547,12 @@ class App:
         session = firefox.find_session()
         if session is not None:
             self.post_log(f"Using the Instagram session from Firefox: {session.profile}")
+
         payload = store.load(username)
+        pulled = self._pull_shared(username, payload)
+        if pulled:
+            payload = store.load(username)
+
         known = store.shortcodes(payload)
         browser.ensure_dirs()
         self.post_log(f"Looking for new reels from @{username}...")
@@ -1568,25 +1574,76 @@ class App:
                 stop_on_known=True,
             )
 
-        if not reels:
+        if reels:
+            store.save(reels, username, merge=True)
+            self.post_log(f"Found {len(reels)} new reel(s) for @{username}.")
+
+        if not reels and not pulled:
             if download:
                 self.post_log(f"No new reels for @{username}. Nothing to download.")
             else:
                 self.post_log(f"No new reels for @{username}. Nothing to save.")
             return
 
-        store.save(reels, username, merge=True)
-        records = [reel.to_dict() for reel in reels]
-        self.post_log(f"Found {len(reels)} new reel(s) for @{username}.")
-        payload = store.load(username)
-        if payload:
-            total = payload.get("count", len(payload.get("reels", [])))
+        total = self._archive_total(username)
+        if total:
             self.post_log(f"Archive for @{username} now has {total} reels.")
         self.queue.put(("refresh", None))
 
-        if download:
-            self._download_records(records)
-        self._fetch_thumbnail_records(records)
+        fresh = pulled + [reel.to_dict() for reel in reels]
+        if fresh:
+            self._publish_shared(username)
+            if download:
+                self._download_records(fresh)
+            self._fetch_thumbnail_records(fresh)
+
+    def _pull_shared(
+        self,
+        username: str,
+        payload: dict[str, Any] | None,
+    ) -> list[dict[str, Any]]:
+        if not remote.enabled():
+            return []
+        try:
+            shared = remote.pull(username)
+        except remote.RemoteError as exc:
+            self.post_log(f"Shared feed skipped: {exc}")
+            return []
+        if not shared:
+            return []
+        before = store.shortcodes(payload)
+        merged = store.merge_remote(payload, shared, username)
+        fresh = [
+            record
+            for record in merged.get("reels", [])
+            if str(record.get("shortcode") or "") not in before
+        ]
+        if not fresh:
+            return []
+        store.save_payload(merged, username)
+        self.post_log(
+            f"Pulled {len(fresh)} new link(s) for @{username} from the shared feed."
+        )
+        return fresh
+
+    def _publish_shared(self, username: str) -> None:
+        if not remote.enabled():
+            return
+        try:
+            result = remote.publish(username, store.load(username))
+        except remote.RemoteError as exc:
+            self.post_log(f"Share skipped: {exc}")
+            return
+        self.post_log(
+            f"Shared feed updated for @{username}: "
+            f"added {result.added}, now {result.total} reels."
+        )
+
+    def _archive_total(self, username: str) -> int:
+        payload = store.load(username)
+        if not payload:
+            return 0
+        return int(payload.get("count", len(payload.get("reels", []))))
 
     # --------------------------------------------------------------- thumbnails
 

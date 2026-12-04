@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import browser, collect, download as downloader, firefox, store
+from . import browser, collect, download as downloader, firefox, remote, store
 
 DEFAULT_USERNAME = "angelina.zhq"
 BROWSERS = ("firefox", "chromium")
@@ -110,7 +110,9 @@ def cmd_run(args: argparse.Namespace) -> None:
         sys.exit(1)
 
     reels = scrape_and_save(args, limit=args.count, stop_on_known=True)
-    if not reels:
+    pulled_urls = list(getattr(args, "pulled_urls", None) or [])
+    urls = [reel.url for reel in reels] + pulled_urls
+    if not urls:
         print("No new reels. Nothing to download.")
         return
 
@@ -119,14 +121,14 @@ def cmd_run(args: argparse.Namespace) -> None:
     if cookie is None:
         print("No exported cookies found; trying without a session (public reels often work).")
 
-    failures = download_many([reel.url for reel in reels], out_dir, cookie)
+    failures = download_many(urls, out_dir, cookie)
     if failures:
         print(
-            f"\n{failures}/{len(reels)} download(s) failed. "
+            f"\n{failures}/{len(urls)} download(s) failed. "
             "Run `sugar login` if Instagram asked for a login."
         )
         sys.exit(1)
-    print(f"\nDone. Downloaded {len(reels)} new reel(s) to {out_dir}.")
+    print(f"\nDone. Downloaded {len(urls)} new reel(s) to {out_dir}.")
 
 
 def ensure_login(engine: str, *, force: bool = False) -> bool:
@@ -171,6 +173,12 @@ def scrape_and_save(
 ) -> list[collect.Reel]:
     browser.ensure_dirs()
     payload = store.load(args.username)
+    pulled_urls: list[str] = []
+    if stop_on_known:
+        pulled_urls = _pull_shared(args.username, payload)
+        if pulled_urls:
+            payload = store.load(args.username)
+    setattr(args, "pulled_urls", pulled_urls)
     known = store.shortcodes(payload) if stop_on_known else set()
     label = "new" if stop_on_known else "all"
     with browser.browser_context(
@@ -206,6 +214,7 @@ def scrape_and_save(
         )
 
     paths = store.save(reels, args.username, merge=stop_on_known)
+    _publish_shared(args.username)
     dated = sum(1 for reel in reels if reel.taken_at is not None)
     estimated = sum(1 for reel in reels if reel.estimated)
     print(f"\nScraped {len(reels)} {'new ' if stop_on_known else ''}reel(s)")
@@ -226,6 +235,42 @@ def scrape_and_save(
     print("\nNewest 5:")
     print(store.format_table([reel.to_dict() for reel in reels], limit=5))
     return reels
+
+
+def _pull_shared(username: str, payload: dict | None) -> list[str]:
+    """Merge the shared feed into the local archive; return newly pulled URLs."""
+    if not remote.enabled():
+        return []
+    try:
+        shared = remote.pull(username)
+    except remote.RemoteError as exc:
+        print(f"Shared feed skipped: {exc}")
+        return []
+    if not shared:
+        return []
+    before = store.shortcodes(payload)
+    merged = store.merge_remote(payload, shared, username)
+    fresh = [
+        record
+        for record in merged.get("reels", [])
+        if str(record.get("shortcode") or "") not in before
+    ]
+    if not fresh:
+        return []
+    store.save_payload(merged, username)
+    print(f"Pulled {len(fresh)} new link(s) from the shared feed.")
+    return [str(record.get("url")) for record in fresh if record.get("url")]
+
+
+def _publish_shared(username: str) -> None:
+    if not remote.enabled():
+        return
+    try:
+        result = remote.publish(username, store.load(username))
+    except remote.RemoteError as exc:
+        print(f"Share skipped: {exc}")
+        return
+    print(f"Shared feed updated: added {result.added}, now {result.total} reels.")
 
 
 def cmd_list(args: argparse.Namespace) -> None:

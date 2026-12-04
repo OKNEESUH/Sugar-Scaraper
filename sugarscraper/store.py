@@ -42,13 +42,100 @@ def save(reels: list[Reel], username: str, *, merge: bool = False) -> list[Path]
     else:
         records.sort(key=_sort_key)
 
-    payload = {
+    return _write_payload(_make_payload(username, records), username)
+
+
+def save_payload(payload: dict[str, Any] | None, username: str) -> list[Path]:
+    """Write an already-merged payload, such as one pulled from the shared feed."""
+    browser.ensure_dirs()
+    _migrate_legacy()
+    records = []
+    if isinstance(payload, dict):
+        records = [record for record in payload.get("reels", []) if isinstance(record, dict)]
+    records.sort(key=_sort_key)
+    return _write_payload(_make_payload(username, records), username)
+
+
+def merge_remote(
+    local_payload: dict[str, Any] | None,
+    remote_payload: dict[str, Any] | None,
+    username: str,
+) -> dict[str, Any]:
+    """Union a shared feed into the local archive.
+
+    Local records win; a remote record only adds a missing shortcode or fills in
+    fields the local record lacks (such as a resolved date or cover URL).
+    """
+    local = _records_of(local_payload)
+    remote = _records_of(remote_payload)
+
+    by_code: dict[str, dict[str, Any]] = {}
+    for record in local:
+        code = record.get("shortcode")
+        if isinstance(code, str) and code:
+            by_code[code] = dict(record)
+    for record in remote:
+        code = record.get("shortcode")
+        if not isinstance(code, str) or not code:
+            continue
+        base = by_code.get(code)
+        if base is None:
+            by_code[code] = _canonical(record, username)
+            continue
+        for key, value in record.items():
+            if base.get(key) in (None, "", [], {}) and value not in (None, "", [], {}):
+                base[key] = value
+        if base.get("taken_at") is None and record.get("taken_at") is not None:
+            base["taken_at"] = record["taken_at"]
+            base["posted_at"] = record.get("posted_at")
+            base["estimated"] = bool(record.get("estimated"))
+        elif (
+            base.get("estimated")
+            and not record.get("estimated")
+            and record.get("taken_at") is not None
+        ):
+            # Prefer an exact date over a shortcode-estimated one.
+            base["taken_at"] = record["taken_at"]
+            base["posted_at"] = record.get("posted_at")
+            base["estimated"] = False
+
+    records = list(by_code.values())
+    records.sort(key=_sort_key)
+    return _make_payload(username, records)
+
+
+def _records_of(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict):
+        return []
+    return [record for record in payload.get("reels", []) if isinstance(record, dict)]
+
+
+def _canonical(record: dict[str, Any], username: str) -> dict[str, Any]:
+    code = str(record.get("shortcode") or "")
+    clean: dict[str, Any] = {
+        "shortcode": code,
+        "url": f"https://www.instagram.com/{username}/reel/{code}/",
+        "taken_at": record.get("taken_at") if isinstance(record.get("taken_at"), int) else None,
+        "posted_at": record.get("posted_at") if isinstance(record.get("posted_at"), str) else None,
+        "estimated": bool(record.get("estimated")),
+    }
+    thumb = record.get("thumbnail_url")
+    if isinstance(thumb, str) and thumb.startswith("https://"):
+        clean["thumbnail_url"] = thumb
+    return clean
+
+
+def _make_payload(username: str, records: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
         "username": username,
         "scraped_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "count": len(records),
         "reels": records,
     }
 
+
+def _write_payload(payload: dict[str, Any], username: str) -> list[Path]:
+    records = payload["reels"]
     data_dir = account_dir(username)
     data_dir.mkdir(parents=True, exist_ok=True)
 

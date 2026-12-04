@@ -132,6 +132,35 @@ bad request is not retried on every launch. Use **Fetch previews** when you want
 force a full backfill of the bundled 556-reel archive; it is resumable, so covers that
 already exist are skipped.
 
+## Shared feed (optional)
+
+Friends can share one archive automatically. When sharing is configured, **every sync**
+first pulls the shared list for that handle and merges it into the local archive, then
+pushes the local archive back so the feed stays the union of everyone's finds. Dedupe is
+by shortcode, ordering stays newest-first, and an estimated date is replaced once an
+exact one appears.
+
+GitHub is the storage, but GitHub refuses anonymous writes, and shipping a token in the
+app would hand it to everyone. So a small Cloudflare Worker holds the token instead:
+
+```mermaid
+flowchart TD
+    A[Friend clicks Sync] --> B[GET Worker feed] --> C[Merge by shortcode into local archive]
+    C --> D[Scrape Instagram for new reels]
+    D --> E[POST local archive to Worker]
+    E --> F[Worker validates + merges + commits feeds/username.json]
+    F --> G[Other clients pull on their next sync]
+```
+
+- Worker setup and deployment: [`worker/README.md`](worker/README.md).
+- Point clients at it with `SUGARSCRAPER_FEED_URL` or `~/.sugar-scraper/remote.json`
+  (`{"feed_url": "...", "key": "..."}`), or bake `DEFAULT_FEED_URL` in
+  `sugarscraper/remote.py` and cut a release.
+- Sharing is off unless configured; `SUGARSCRAPER_NO_REMOTE=1` disables it.
+- Pulls and publishes are best-effort: if the Worker is down, sync still works and the
+  log says `Shared feed skipped` / `Share skipped`.
+- Feeds are per-account (`feeds/<username>.json`) and public, since the repo is public.
+
 ## Share with Windows friends
 
 ### Standard installer (recommended)
@@ -242,6 +271,7 @@ On Linux/Nix, the same UI is available with `sugar-gui` or
 | `~/.sugar-scraper/data/<username>/links.txt` | plain newest-first URL list, one per line |
 | `~/.sugar-scraper/data/<username>/links.csv` | same data as a spreadsheet |
 | `~/.sugar-scraper/data/state.json` | last account used (CLI default) |
+| `~/.sugar-scraper/remote.json` | optional shared-feed URL and publish key |
 | `sugarscraper/seed/links.json` | bundled archive used until `angelina.zhq` is first saved |
 | `./downloads/` | downloaded `.mp4` files (`-o` to change) |
 
@@ -355,8 +385,10 @@ sugarScraper/
 │   ├── download.py     # yt-dlp video wrapper
 │   ├── thumbs.py       # cover-only fetch + JPEG compression
 │   ├── store.py        # JSON / CSV / TXT output + bundled seed fallback
+│   ├── remote.py       # shared feed pull/publish + sanitizing
 │   ├── updater.py      # GitHub release check + silent installer handoff
 │   ├── gui.py          # Tkinter desktop UI
+├── worker/             # Cloudflare Worker that merges feeds into GitHub
 │   ├── assets/sugarScraper.ico
 │   ├── cli.py          # sugar login | scrape | sync | run | list | download
 │   └── seed/links.json # shipped scraped archive
