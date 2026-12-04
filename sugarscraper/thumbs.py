@@ -119,15 +119,9 @@ def fetch(
         ensure_small(shortcode)
         return target
 
-    thumbnail_url = record.get("thumbnail_url")
-    if isinstance(thumbnail_url, str) and thumbnail_url.startswith("https://"):
-        try:
-            data = _download(thumbnail_url)
-            return _save_bytes(data, shortcode)
-        except Exception:
-            pass
-
     url = str(record.get("url") or f"https://www.instagram.com/reel/{shortcode}/")
+
+    # oEmbed gives a consistent ~640 px cover for both synced and seed reels.
     try:
         oembed_url = _oembed_thumbnail(url)
         if oembed_url:
@@ -135,6 +129,14 @@ def fetch(
             return _save_bytes(data, shortcode)
     except Exception:
         pass
+
+    thumbnail_url = record.get("thumbnail_url")
+    if isinstance(thumbnail_url, str) and thumbnail_url.startswith("https://"):
+        try:
+            data = _download(thumbnail_url)
+            return _save_bytes(data, shortcode)
+        except Exception:
+            pass
 
     return _fetch_with_ytdlp(record, shortcode, cookiefile)
 

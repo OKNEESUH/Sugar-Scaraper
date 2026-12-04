@@ -97,11 +97,10 @@ list.
 
 ## Previews
 
-Cover images are deliberately not committed to the repo. During a sync the collector
-captures Instagram's image URL from the same API response it already reads, so the GUI
-downloads only that image instead of touching the video. For older or bundled links
-without a stored image URL, it first asks Instagram's oEmbed endpoint for a 640 px
-thumbnail; if that fails, it falls back to yt-dlp's thumbnail-only mode:
+Cover images are deliberately not committed to the repo. For every reel, synced or
+bundled, the GUI first asks Instagram's oEmbed endpoint for a 640 px thumbnail. If
+that fails, it uses the image URL captured during sync; for older links without one,
+it falls back to yt-dlp's thumbnail-only mode:
 
 ```bash
 yt-dlp --skip-download --write-thumbnail <reel-url>
