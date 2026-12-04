@@ -11,6 +11,8 @@ import threading
 import time
 import traceback
 import webbrowser
+from calendar import monthrange
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -49,6 +51,8 @@ HOVER = "#2E3544"
 SELECT_BG = "#4E2C3C"
 ROW_ODD = "#1B1F29"
 ROW_EVEN = "#171B24"
+CAL_DAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+CAL_FILLS = {0: "#1B1F29", 1: "#2C2029", 2: "#3D2634", 3: "#512C40", 4: "#65344E"}
 
 
 class App:
@@ -84,6 +88,9 @@ class App:
         self._prime_after: str | None = None
         self._code_to_iid: dict[str, str] = {}
         self._painted_selection: set[str] = set()
+        self.calendar_window: tk.Toplevel | None = None
+        self._calendar_counts_cache: dict[date, int] = {}
+        self._calendar_urls_by_day: dict[date, list[str]] = {}
         self._compacting = False
 
         self.font_family = self._pick_font(
@@ -159,6 +166,28 @@ class App:
             "Reels.Treeview.Heading",
             background=[("active", "#2A303D")],
         )
+        style.configure(
+            "Calendar.TCombobox",
+            fieldbackground=CARD_ALT,
+            background=CARD_ALT,
+            foreground=TEXT,
+            arrowcolor=TEXT,
+            bordercolor=BORDER,
+            lightcolor=CARD_ALT,
+            darkcolor=CARD_ALT,
+            padding=4,
+        )
+        style.map(
+            "Calendar.TCombobox",
+            fieldbackground=[("readonly", CARD_ALT)],
+            foreground=[("readonly", TEXT)],
+            selectbackground=[("readonly", CARD_ALT)],
+            selectforeground=[("readonly", TEXT)],
+        )
+        self.root.option_add("*TCombobox*Listbox.background", CARD_ALT)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", ACCENT_TEXT)
         style.configure(
             "Vertical.TScrollbar",
             background=CARD_ALT,
@@ -366,6 +395,13 @@ class App:
         )
         self.fetch_previews_button.pack(fill="x", pady=(0, 6))
 
+        self.calendar_button = self._button(
+            inner,
+            "Posting calendar",
+            self.open_calendar,
+        )
+        self.calendar_button.pack(fill="x", pady=(0, 6))
+
         self.open_downloads_button = self._button(
             inner,
             "Open downloads",
@@ -535,7 +571,7 @@ class App:
 
         self.tree = ttk.Treeview(
             tree_frame,
-            columns=("sel", "posted", "url"),
+            columns=("sel", "posted", "url", "copy"),
             show="tree headings",
             selectmode="extended",
             style="Reels.Treeview",
@@ -548,6 +584,8 @@ class App:
         self.tree.column("posted", width=165, stretch=False, anchor="w")
         self.tree.heading("url", text="LINK")
         self.tree.column("url", anchor="w", stretch=True)
+        self.tree.heading("copy", text="COPY")
+        self.tree.column("copy", width=64, minwidth=64, stretch=False, anchor="center")
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree.tag_configure("odd", background=ROW_ODD)
         self.tree.tag_configure("even", background=ROW_EVEN)
@@ -778,6 +816,7 @@ class App:
                 f"No reels saved for @{self.username} yet. "
                 "Use Sync to pull them."
             )
+            self._refresh_calendar_if_open()
             return
 
         self.username = str(payload.get("username") or self.username)
@@ -788,6 +827,7 @@ class App:
         self.checked &= valid
         self._render_rows()
         self._update_preview()
+        self._refresh_calendar_if_open()
 
     @staticmethod
     def _normalize_handle(raw: str) -> str:
@@ -938,13 +978,30 @@ class App:
     def _on_tree_click(self, event: tk.Event) -> str | None:
         if self.tree.identify_region(event.x, event.y) != "cell":
             return None
-        if self.tree.identify_column(event.x) != "#1":
-            return None
+        column = self.tree.identify_column(event.x)
         iid = self.tree.identify_row(event.y)
         if not iid:
             return None
-        self._toggle_checked_iid(iid)
-        return "break"
+        if column == "#1":
+            self._toggle_checked_iid(iid)
+            return "break"
+        if column == "#4":
+            self._copy_iid_url(iid)
+            return "break"
+        return None
+
+    def _copy_iid_url(self, iid: str) -> None:
+        record = self._record_for_iid(iid)
+        url = str(record.get("url") or "") if record else ""
+        if not url:
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(url)
+            self.root.update_idletasks()
+        except tk.TclError:
+            return
+        self.log_line(f"Copied link: {url}")
 
     def _on_space(self, _event: tk.Event) -> str | None:
         iid = self.tree.focus()
@@ -1036,6 +1093,7 @@ class App:
                     self._check_mark(code),
                     self._format_posted(record),
                     record.get("url", ""),
+                    "Copy",
                 ),
                 tags=(tag,),
             )
@@ -1189,6 +1247,353 @@ class App:
             return self.rows[int(selection[0])]
         except (IndexError, ValueError):
             return None
+
+    # ------------------------------------------------------------------ calendar
+
+    def open_calendar(self) -> None:
+        window = self.calendar_window
+        if window is not None and window.winfo_exists():
+            window.lift()
+            self._populate_calendar()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Sugar Scraper · Posting calendar")
+        window.configure(bg=BG)
+        window.geometry("740x720")
+        window.minsize(560, 420)
+        self.calendar_window = window
+
+        header = tk.Frame(window, bg=BG)
+        header.pack(fill="x", padx=18, pady=(16, 4))
+        tk.Label(
+            header,
+            text="Posting calendar",
+            bg=BG,
+            fg=TEXT,
+            font=(self.font_family, 18, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        self.calendar_summary = tk.Label(
+            header,
+            text="",
+            bg=BG,
+            fg=MUTED,
+            font=(self.font_family, 10),
+            anchor="w",
+            justify="left",
+        )
+        self.calendar_summary.pack(anchor="w", pady=(2, 0))
+
+        controls = tk.Frame(header, bg=BG)
+        controls.pack(anchor="w", pady=(8, 0))
+        tk.Label(
+            controls,
+            text="YEAR",
+            bg=BG,
+            fg=MUTED,
+            font=(self.font_family, 8, "bold"),
+        ).pack(side="left", padx=(0, 6))
+        self.calendar_year_var = tk.StringVar()
+        self.calendar_year_box = ttk.Combobox(
+            controls,
+            textvariable=self.calendar_year_var,
+            state="readonly",
+            width=10,
+            values=[],
+            font=(self.font_family, 9),
+            style="Calendar.TCombobox",
+        )
+        self.calendar_year_box.pack(side="left")
+        self.calendar_year_box.bind("<<ComboboxSelected>>", self._on_calendar_year)
+
+        body = tk.Frame(window, bg=BG)
+        body.pack(fill="both", expand=True, padx=18, pady=(8, 4))
+        self.calendar_canvas = tk.Canvas(body, bg=BG, highlightthickness=0, bd=0)
+        scrollbar = ttk.Scrollbar(
+            body,
+            orient="vertical",
+            command=self.calendar_canvas.yview,
+            style="Vertical.TScrollbar",
+        )
+        self.calendar_canvas.configure(yscrollcommand=scrollbar.set)
+        self.calendar_canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        self.calendar_canvas.bind("<MouseWheel>", self._on_calendar_scroll)
+        self.calendar_canvas.bind("<Button-4>", self._on_calendar_scroll)
+        self.calendar_canvas.bind("<Button-5>", self._on_calendar_scroll)
+        self.calendar_canvas.bind("<Motion>", self._on_calendar_motion)
+        self.calendar_canvas.bind("<Button-1>", self._on_calendar_click)
+
+        self.calendar_status = tk.Label(
+            window,
+            text="Hover a date for details. Click a date to copy its links.",
+            bg=BG,
+            fg=MUTED,
+            font=(self.font_family, 9),
+            anchor="w",
+        )
+        self.calendar_status.pack(fill="x", padx=18, pady=(0, 12))
+
+        if sys.platform == "win32":
+            _enable_dark_title_bar(window)  # type: ignore[arg-type]
+        self._populate_calendar()
+
+    def _populate_calendar(self) -> None:
+        canvas = getattr(self, "calendar_canvas", None)
+        if canvas is None or not canvas.winfo_exists():
+            return
+        canvas.delete("all")
+        counts = self._calendar_counts()
+        self._calendar_counts_cache = counts
+        urls_by_day: dict[date, list[str]] = {}
+        for record in self.rows:
+            day = self._reel_date(record)
+            url = record.get("url")
+            if day is not None and url:
+                urls_by_day.setdefault(day, []).append(str(url))
+        self._calendar_urls_by_day = urls_by_day
+
+        if not counts:
+            self.calendar_summary.config(text=f"@{self.username} · no dated reels yet")
+            self.calendar_status.config(text="Sync reels to see their post dates.")
+            canvas.configure(scrollregion=(0, 0, 0, 0))
+            return
+
+        days = sorted(counts)
+        first, last = days[0], days[-1]
+        years = ["All years"] + [str(year) for year in sorted({d.year for d in counts}, reverse=True)]
+        try:
+            self.calendar_year_box.configure(values=years)
+            if self.calendar_year_var.get() not in years:
+                self.calendar_year_var.set(str(last.year))
+        except tk.TclError:
+            pass
+        busiest = max(counts.values())
+        busiest_day = max(counts, key=lambda day: (counts[day], day))
+        self.calendar_summary.config(
+            text=(
+                f"@{self.username} · {len(self.rows)} reels · {len(counts)} active days · "
+                f"busiest {busiest} on {busiest_day.strftime('%b %d, %Y')} (UTC)"
+            )
+        )
+        if not str(self.calendar_status.cget("text")).startswith("Copied"):
+            self.calendar_status.config(
+                text="Hover a date for details. Click a date to copy its links."
+            )
+
+        months = self._month_starts(first, last)
+        selected = self.calendar_year_var.get() if hasattr(self, "calendar_year_var") else ""
+        if selected and selected != "All years":
+            try:
+                year = int(selected)
+            except ValueError:
+                year = None
+            if year is not None:
+                months = [date(year, month, 1) for month in range(12, 0, -1)]
+        cell = 32
+        gap = 4
+        pad = 10
+        month_w = 7 * (cell + gap) + 28
+        month_h = 28 + 20 + 6 * (cell + gap) + 14
+        columns = 2
+        rows = (len(months) + columns - 1) // columns
+        total_w = columns * month_w + (columns + 1) * pad
+        total_h = rows * month_h + (rows + 1) * pad
+        canvas.configure(scrollregion=(0, 0, total_w, total_h))
+        for index, month in enumerate(months):
+            column = index % columns
+            row = index // columns
+            ox = pad + column * (month_w + pad)
+            oy = pad + row * (month_h + pad)
+            self._draw_calendar_month(canvas, month, counts, ox, oy, cell, gap)
+
+    def _draw_calendar_month(
+        self,
+        canvas: tk.Canvas,
+        month: date,
+        counts: dict[date, int],
+        ox: int,
+        oy: int,
+        cell: int,
+        gap: int,
+    ) -> None:
+        canvas.create_text(
+            ox + 14,
+            oy + 14,
+            text=month.strftime("%B %Y"),
+            anchor="w",
+            fill=TEXT,
+            font=(self.font_family, 11, "bold"),
+        )
+        for index, name in enumerate(CAL_DAYS):
+            x = ox + 14 + index * (cell + gap) + cell / 2
+            canvas.create_text(
+                x,
+                oy + 34,
+                text=name,
+                fill=MUTED,
+                font=(self.font_family, 7, "bold"),
+            )
+
+        offset = month.weekday()
+        days_in_month = monthrange(month.year, month.month)[1]
+        today = datetime.now(timezone.utc).date()
+        for day_number in range(1, days_in_month + 1):
+            slot = offset + day_number - 1
+            column = slot % 7
+            row = slot // 7
+            x = ox + 14 + column * (cell + gap)
+            y = oy + 48 + row * (cell + gap)
+            current = date(month.year, month.month, day_number)
+            count = counts.get(current, 0)
+            fill = CAL_FILLS.get(min(count, 4), CAL_FILLS[0])
+            outline = ACCENT if current == today else ""
+            tag = f"d:{current.isoformat()}"
+            canvas.create_rectangle(
+                x,
+                y,
+                x + cell,
+                y + cell,
+                fill=fill,
+                outline=outline,
+                width=1,
+                tags=(tag,),
+            )
+            canvas.create_text(
+                x + cell / 2,
+                y + 10,
+                text=str(day_number),
+                fill=TEXT if count else MUTED,
+                font=(self.font_family, 8),
+                tags=(tag,),
+            )
+            if count:
+                dots = min(count, 4)
+                spacing = 4.5
+                radius = 1.8
+                total = (dots - 1) * spacing
+                start = x + cell / 2 - total / 2
+                dot_y = y + cell - 7
+                for dot in range(dots):
+                    cx = start + dot * spacing
+                    canvas.create_oval(
+                        cx - radius,
+                        dot_y - radius,
+                        cx + radius,
+                        dot_y + radius,
+                        fill=ACCENT,
+                        outline="",
+                        tags=(tag,),
+                    )
+
+    def _calendar_counts(self) -> dict[date, int]:
+        counts: dict[date, int] = {}
+        for record in self.rows:
+            day = self._reel_date(record)
+            if day is not None:
+                counts[day] = counts.get(day, 0) + 1
+        return counts
+
+    @staticmethod
+    def _reel_date(record: dict[str, Any]) -> date | None:
+        posted = record.get("posted_at")
+        if isinstance(posted, str) and len(posted) >= 10:
+            try:
+                return date.fromisoformat(posted[:10])
+            except ValueError:
+                pass
+        taken = record.get("taken_at")
+        if isinstance(taken, int):
+            try:
+                return datetime.fromtimestamp(taken, timezone.utc).date()
+            except (OverflowError, OSError, ValueError):
+                return None
+        return None
+
+    @staticmethod
+    def _month_starts(first: date, last: date) -> list[date]:
+        months: list[date] = []
+        year, month = last.year, last.month
+        while (year, month) >= (first.year, first.month):
+            months.append(date(year, month, 1))
+            month -= 1
+            if month == 0:
+                month = 12
+                year -= 1
+        return months
+
+    def _calendar_day_at(self, event: tk.Event) -> date | None:
+        canvas = self.calendar_canvas
+        items = canvas.find_closest(canvas.canvasx(event.x), canvas.canvasy(event.y))
+        if not items:
+            return None
+        for tag in canvas.gettags(items[0]):
+            if tag.startswith("d:"):
+                try:
+                    return date.fromisoformat(tag[2:])
+                except ValueError:
+                    return None
+        return None
+
+    def _on_calendar_motion(self, event: tk.Event) -> None:
+        day = self._calendar_day_at(event)
+        if day is None:
+            self.calendar_status.config(
+                text="Hover a date for details. Click a date to copy its links."
+            )
+            return
+        count = self._calendar_counts_cache.get(day, 0)
+        if count:
+            self.calendar_status.config(
+                text=(
+                    f"{day.strftime('%b %d, %Y')} (UTC) · {count} reel(s) · "
+                    "click to copy"
+                )
+            )
+        else:
+            self.calendar_status.config(
+                text=f"{day.strftime('%b %d, %Y')} (UTC) · no reels"
+            )
+
+    def _on_calendar_click(self, event: tk.Event) -> None:
+        day = self._calendar_day_at(event)
+        if day is None:
+            return
+        urls = self._calendar_urls_by_day.get(day, [])
+        if not urls:
+            self.calendar_status.config(
+                text=f"{day.strftime('%b %d, %Y')} (UTC) · no reels"
+            )
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append("\n".join(urls))
+            self.root.update_idletasks()
+        except tk.TclError:
+            return
+        self.calendar_status.config(
+            text=f"Copied {len(urls)} link(s) from {day.strftime('%b %d, %Y')}."
+        )
+        self.log_line(f"Copied {len(urls)} link(s) from {day.isoformat()}.")
+
+    def _on_calendar_year(self, _event: tk.Event | None = None) -> None:
+        self._populate_calendar()
+
+    def _on_calendar_scroll(self, event: tk.Event) -> None:
+        number = getattr(event, "num", None)
+        if number == 4:
+            delta = -1
+        elif number == 5:
+            delta = 1
+        else:
+            delta = -1 if getattr(event, "delta", 0) > 0 else 1
+        self.calendar_canvas.yview_scroll(delta, "units")
+
+    def _refresh_calendar_if_open(self) -> None:
+        window = self.calendar_window
+        if window is not None and window.winfo_exists():
+            self._populate_calendar()
 
     def _update_selection_status(self) -> None:
         if self._query_active:
@@ -1467,6 +1872,7 @@ class App:
             self.select_all_button,
             self.clear_selection_button,
             self.fetch_previews_button,
+            self.calendar_button,
             self.open_downloads_button,
             self.download_button,
             self.download_audio_button,
@@ -1912,7 +2318,7 @@ class App:
         )
 
     def on_double_click(self, event: tk.Event) -> None:
-        if self.tree.identify_column(event.x) == "#1":
+        if self.tree.identify_column(event.x) in ("#1", "#4"):
             return
         iid = self.tree.identify_row(event.y)
         if not iid:

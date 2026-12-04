@@ -240,18 +240,24 @@ The GUI opens with the bundled archive (`sugarscraper/seed/links.json`, 556 reel
   the audio as mp3. Downloads go to `downloads/<handle>/video` and
   `downloads/<handle>/audio`, so each account has its own folder.
 - **Download selected** saves the checked reels as video; if none are checked, it uses
-  the highlighted row. Right-click a row (or press **Ctrl+C**) to copy its link; the
-  preview pane also has a **Copy link** button.
+  the highlighted row.
+- **Copy** works three ways: the **COPY** cell at the end of any row (one click),
+  right-click → **Copy link** (or **Ctrl+C** for all selected rows), or the **Copy link**
+  button in the preview pane.
+- **Posting calendar** opens a month-by-month view. Each date shows one dot per reel and
+  darker cells for busier days; pick a year from the dropdown, hover for details, or
+  click a date to copy every link posted that day.
 - **Check for updates** checks GitHub Releases; the app also checks automatically on
   launch and offers to install a newer version.
 - **Open downloads folder** opens `downloads\`.
 
 The right-hand preview pane shows the compressed cover for the selected reel. The
-list shows a 48x72 thumbnail, the posted date, and the reel URL. Selecting a row draws
-an accent bar on its thumbnail and loads the larger preview. Use the search box to
-filter the archive by URL, shortcode or date. Right-click a row for copy, download, and
-open shortcuts; Ctrl+C copies the selected links. Select all applies to the currently
-shown rows, so search first if you want a subset.
+list shows a 48x72 thumbnail, the posted date, the reel URL, and a COPY cell. Selecting
+a row draws an accent bar on its thumbnail and loads the larger preview. Use the search
+box to filter the archive by URL, shortcode or date. Right-click a row for copy,
+download, and open shortcuts; Ctrl+C copies the selected links. Select all applies to
+the currently shown rows, so search first if you want a subset. The posting calendar is
+a separate window; it follows the active account and updates when you sync.
 
 `install.bat` is idempotent; run it again after updating the folder. Portable copies do
 not auto-update; replace the folder, then run `install.bat` again. If the GUI exits
