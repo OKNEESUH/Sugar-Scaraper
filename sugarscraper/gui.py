@@ -29,6 +29,7 @@ from . import (
     collect,
     download as downloader,
     firefox,
+    history,
     remote,
     store,
     thumbs,
@@ -433,6 +434,33 @@ class App:
             padding=(12, 12),
         )
         style.map("Bili.Treeview.Heading", background=[("active", CARD_ALT)])
+
+        style.configure(
+            "History.Treeview",
+            background=CARD_BG,
+            fieldbackground=CARD_BG,
+            foreground=TEXT,
+            rowheight=30,
+            borderwidth=0,
+            relief="flat",
+            bordercolor=CARD_BG,
+            lightcolor=CARD_BG,
+            darkcolor=CARD_BG,
+            font=self.f_body,
+        )
+        style.layout(
+            "History.Treeview", [("History.Treeview.treearea", {"sticky": "nswe"})]
+        )
+        style.map("History.Treeview", background=[("selected", SELECT_BG)])
+        style.configure(
+            "History.Treeview.Heading",
+            background=CARD_BG,
+            foreground=MUTED,
+            relief="flat",
+            font=self.f_caps,
+            padding=(10, 8),
+        )
+        style.map("History.Treeview.Heading", background=[("active", CARD_BG)])
         style.configure(
             "Bili.TNotebook",
             background=CARD_BG,
@@ -688,6 +716,16 @@ class App:
         )
         self.refresh_button.configure(padx=12, pady=7)
         self.refresh_button.pack(side="right", pady=13, padx=(0, 8))
+
+        self.history_button = self._button(
+            inner,
+            "History",
+            self.open_history,
+            kind="secondary",
+            anchor="center",
+        )
+        self.history_button.configure(padx=12, pady=7, font=(self.font_family, 9))
+        self.history_button.pack(side="right", pady=13, padx=(0, 8))
 
         if self.installed:
             self.update_button = self._button(
@@ -1036,6 +1074,7 @@ class App:
         tree.pack(side="left", fill="both", expand=True)
         tree.tag_configure("odd", background=CARD_BG)
         tree.tag_configure("even", background=CARD_BG)
+        tree.tag_configure("done", foreground=MUTED)
 
         scrollbar = ttk.Scrollbar(
             frame,
@@ -1411,6 +1450,14 @@ class App:
         kind = str(record.get("kind") or "").strip().lower()
         return "post" if kind == "post" else "reel"
 
+    @staticmethod
+    def _history_mode(record: dict[str, Any]) -> str:
+        return "images" if str(record.get("kind") or "") == collect.KIND_POST else "video"
+
+    def _downloaded(self, record: dict[str, Any]) -> bool:
+        code = str(record.get("shortcode") or "")
+        return bool(code) and history.has(self.username, code, self._history_mode(record))
+
     def _sync_selection_images(self) -> None:
         selection = set(self.tree.selection())
         previous = self._painted_selection
@@ -1532,6 +1579,7 @@ class App:
         self._update_action_states()
 
     def select_all(self, kind: str | None = None) -> None:
+        skipped = 0
         for iid in self._row_iids():
             record = self._record_for_iid(iid)
             if record is None:
@@ -1541,6 +1589,9 @@ class App:
             code = str(record.get("shortcode") or "")
             if not code:
                 continue
+            if self._downloaded(record):
+                skipped += 1
+                continue
             self.checked.add(code)
             tree = self._tree_for_iid(iid)
             if tree is None:
@@ -1549,6 +1600,11 @@ class App:
             if values:
                 values[0] = self._check_mark(code)
                 tree.item(iid, values=values)
+        if skipped:
+            what = "video" if kind == "reel" else "photo"
+            self.log_line(
+                f"Skipped {skipped} item(s) already in your download history ({what})."
+            )
         self._update_selection_status()
         self._update_action_states()
 
@@ -1625,6 +1681,12 @@ class App:
         for kind, tree in (("reel", self.tree_reel), ("post", self.tree_post)):
             for iid, record, tag in grouped[kind]:
                 code = str(record.get("shortcode") or "")
+                downloaded = bool(code) and history.has(
+                    self.username, code, self._history_mode(record)
+                )
+                posted = self._format_posted(record)
+                if downloaded:
+                    posted = "\u2713 " + posted
                 tree.insert(
                     "",
                     "end",
@@ -1632,11 +1694,11 @@ class App:
                     image=self._thumb_for(record),
                     values=(
                         self._check_mark(code),
-                        self._format_posted(record),
+                        posted,
                         record.get("url", ""),
                         "Copy",
                     ),
-                    tags=(tag,),
+                    tags=(tag, "done") if downloaded else (tag,),
                 )
                 if code:
                     self._code_to_iid[code] = iid
@@ -2997,19 +3059,31 @@ class App:
             if video and is_post:
                 self.post_log("Photo post, so the photos are saved instead of a video.")
             self.post_log(f"Downloading {'images' if wants_images else kind}: {url}")
+            saved_files: list[Path] = []
             try:
                 if wants_images:
                     paths = downloader.download_images(str(url), target_dir, cookie)
                     for path in paths:
                         self.post_log(f"  saved to {path}")
+                    saved_files = [Path(str(path)) for path in paths]
                     saved_total += len(paths)
                 else:
                     path = downloader.download(str(url), out_dir, cookie, audio=audio)
                     self.post_log(f"  saved to {path}")
+                    saved_files = [Path(str(path))]
                     saved_total += 1
             except downloader.DownloadFailed as exc:
                 failures += 1
                 self.post_log(f"  failed: {exc}")
+            if saved_files:
+                history.add(
+                    account,
+                    record,
+                    saved_files,
+                    mode="images" if wants_images else ("audio" if audio else "video"),
+                )
+
+        self.queue.put(("refresh", None))
 
         if both:
             self.post_log(
@@ -3042,6 +3116,15 @@ class App:
             return None
         return browser.write_netscape(session.cookies, browser.COOKIE_FILE)
 
+    def open_history(self) -> None:
+        window = getattr(self, "history_window", None)
+        if window is not None and window.winfo_exists():
+            window.reload()
+            window.lift()
+            window.focus_force()
+            return
+        self.history_window = HistoryWindow(self)
+
     def open_downloads(self) -> None:
         path = browser.account_download_root(self.username)
         path.mkdir(parents=True, exist_ok=True)
@@ -3054,6 +3137,203 @@ class App:
                 subprocess.Popen(["xdg-open", str(path)])
         except Exception as exc:
             messagebox.showerror("Sugar Scraper", f"Could not open {path}: {exc}")
+
+
+class HistoryWindow(tk.Toplevel):
+    """Everything this account already downloaded, and a way to grab it again."""
+
+    def __init__(self, app: "App") -> None:
+        super().__init__(app.root)
+        self.app = app
+        self.entries: list[dict[str, Any]] = []
+        self.title(f"Download history \u00b7 @{app.username}")
+        self.configure(bg=BG)
+        self.geometry("820x580")
+        self.minsize(660, 420)
+        self.transient(app.root)
+        _set_title_bar(self, app.theme == "dark")
+
+        header = tk.Frame(self, bg=BG)
+        header.pack(fill="x", padx=18, pady=(16, 10))
+        tk.Label(
+            header,
+            text="Download history",
+            bg=BG,
+            fg=TEXT,
+            font=app.f_h2,
+            anchor="w",
+        ).pack(side="left")
+        self.count_label = tk.Label(
+            header,
+            text="",
+            bg=BG,
+            fg=MUTED,
+            font=app.f_small,
+            anchor="w",
+        )
+        self.count_label.pack(side="left", padx=(10, 0))
+
+        footer = tk.Frame(self, bg=BG)
+        footer.pack(side="bottom", fill="x", padx=18, pady=(0, 16))
+
+        card = tk.Frame(self, bg=CARD_BG, highlightbackground=BORDER, highlightthickness=1)
+        card.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+
+        columns = ("when", "kind", "files", "url")
+        self.tree = ttk.Treeview(
+            card,
+            columns=columns,
+            show="headings",
+            style="History.Treeview",
+            selectmode="browse",
+        )
+        for column, title, width, anchor in (
+            ("when", "DOWNLOADED", 150, "w"),
+            ("kind", "TYPE", 140, "w"),
+            ("files", "FILES", 60, "center"),
+            ("url", "LINK", 420, "w"),
+        ):
+            self.tree.heading(column, text=title)
+            self.tree.column(column, width=width, anchor=anchor, stretch=column == "url")
+        scroll = ttk.Scrollbar(card, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.tree.tag_configure("odd", background=CARD_BG)
+        self.tree.tag_configure("even", background=CARD_BG)
+        self.tree.bind("<Double-1>", lambda _event: self.open_file())
+
+        self.download_button = app._button(
+            footer, "Download again", self.download_again, kind="primary", anchor="center"
+        )
+        self.download_button.configure(padx=14, pady=6, font=(app.font_family, 9))
+        self.download_button.pack(side="left")
+        for text, command in (
+            ("Open file", self.open_file),
+            ("Open folder", self.open_folder),
+            ("Forget", self.forget),
+        ):
+            button = app._button(footer, text, command, anchor="center")
+            button.configure(padx=12, pady=6, font=(app.font_family, 9))
+            button.pack(side="left", padx=(8, 0))
+        close_button = app._button(footer, "Close", self.destroy, anchor="center")
+        close_button.configure(padx=12, pady=6, font=(app.font_family, 9))
+        close_button.pack(side="right")
+
+        self.reload()
+
+    # ---------------------------------------------------------------- helpers
+
+    def reload(self) -> None:
+        self.entries = history.load(self.app.username)
+        self.tree.delete(*self.tree.get_children())
+        for index, entry in enumerate(self.entries):
+            when = str(entry.get("at") or "").replace("T", " ").replace("+00:00", "")
+            kind = "Photo post" if entry.get("kind") == collect.KIND_POST else "Reel"
+            mode = str(entry.get("mode") or "video")
+            label = f"{kind} \u00b7 {mode}" if mode != "video" or kind == "Reel" else kind
+            tag = "odd" if index % 2 == 0 else "even"
+            self.tree.insert(
+                "",
+                "end",
+                iid=str(index),
+                values=(when[:16], label, entry.get("count") or len(entry.get("files") or []), entry.get("url", "")),
+                tags=(tag,),
+            )
+        count = len(self.entries)
+        self.count_label.configure(
+            text=f"{count} item(s) saved before" if count else "Nothing downloaded yet"
+        )
+
+    def _selected(self) -> dict[str, Any] | None:
+        selection = self.tree.selection()
+        if not selection:
+            return None
+        try:
+            return self.entries[int(selection[0])]
+        except (ValueError, IndexError):
+            return None
+
+    def _record(self, entry: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "shortcode": entry.get("shortcode"),
+            "kind": entry.get("kind") or "reel",
+            "url": entry.get("url"),
+            "posted_at": entry.get("posted_at"),
+            "thumbnail_url": entry.get("thumbnail_url"),
+        }
+
+    # ---------------------------------------------------------------- actions
+
+    def download_again(self) -> None:
+        entry = self._selected()
+        if entry is None:
+            messagebox.showinfo("Download history", "Pick an entry first.")
+            return
+        record = self._record(entry)
+        mode = str(entry.get("mode") or "video")
+        self.app.log_line(f"Downloading again from history: {entry.get('url')}")
+        self.app._run(
+            lambda: self.app._download_records(
+                [record],
+                username=self.app.username,
+                video=mode == "video",
+                images=mode == "images",
+                audio=mode == "audio",
+            )
+        )
+
+    def open_file(self) -> None:
+        entry = self._selected()
+        if entry is None:
+            messagebox.showinfo("Download history", "Pick an entry first.")
+            return
+        files = [Path(str(path)) for path in entry.get("files") or []]
+        target = next((path for path in files if path.exists()), None)
+        if target is None:
+            messagebox.showinfo(
+                "Download history",
+                "That file is no longer on disk. Use Download again to fetch it.",
+            )
+            return
+        _open_path(target)
+
+    def open_folder(self) -> None:
+        entry = self._selected()
+        if entry is None:
+            messagebox.showinfo("Download history", "Pick an entry first.")
+            return
+        files = [Path(str(path)) for path in entry.get("files") or []]
+        folder = files[0].parent if files else browser.account_download_root(self.app.username)
+        _open_path(folder)
+
+    def forget(self) -> None:
+        entry = self._selected()
+        if entry is None:
+            return
+        removed = history.forget(
+            self.app.username,
+            str(entry.get("shortcode") or ""),
+            str(entry.get("mode") or "video"),
+        )
+        if removed:
+            self.app.log_line(
+                f"Forgot {removed} history entr(y/ies) for {entry.get('shortcode')}."
+            )
+        self.reload()
+        self.app.refresh()
+
+
+def _open_path(path: Path) -> None:
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except Exception as exc:  # pragma: no cover - desktop only
+        messagebox.showerror("Sugar Scraper", f"Could not open {path}: {exc}")
 
 
 def _enable_dark_title_bar(root: tk.Tk) -> None:

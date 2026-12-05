@@ -12,3 +12,6 @@ result-*
 installer/output/
 .pytest_cache/
 *.zip
+
+# screenshot scratch homes
+.shot-home/

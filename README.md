@@ -166,7 +166,8 @@ The `sugar` command is a thin wrapper around `python -m sugarscraper`; both form
 | `sugar sync [-n N] [--posts]` | Login, then collect only new links until a stored one is reached |
 | `sugar run [-n N] [--posts] [-o DIR]` | Same as `sync`, then download only the new links |
 | `sugar list [-u HANDLE] [-n N]` | Print the stored links |
-| `sugar download [SELECTION]` | Download saved items |
+| `sugar history [-u HANDLE] [--forget SHORTCODE] [--clear]` | Show what has already been downloaded |
+| `sugar download [SELECTION] [--force]` | Download saved items (`--force` re-fetches ones already in the history) |
 
 `scrape`, `sync` and `run` share these options: `-u/--username`, `--browser`,
 `--headless`, `--max-scrolls` (default 600), `--posts`, `--debug`.
@@ -198,6 +199,23 @@ sugar download -u some.friend 1
 
 With no format flag, a reel saves as video and a `/p/` post saves as photos.
 Asking for two formats at once is refused: `Choose only one of --video, --images.`
+
+## Download history
+
+Sugar Scraper remembers what it has already saved, so a second pass over the same profile
+does not download the same reel twice. The record lives in
+`~/.sugar-scraper/data/history.json` and is written when a download finishes — it is built
+from the app's own links, never by listing the downloads folder.
+
+- Rows that are already in the history show a `✓` in front of the date and are dimmed.
+- **Select videos** / **Select images** leave those rows unchecked; the activity log reports
+  how many were skipped.
+- **History** (top bar) opens the list: download again, open the file or its folder, or forget
+  an entry.
+- The CLI does the same thing: `sugar download all` skips remembered items, and `--force`
+  downloads them anyway. `sugar history` prints the list, `--forget` / `--clear` prune it.
+
+![Download history window](docs/history.png)
 
 ## How the ordering works
 

@@ -179,3 +179,78 @@ class Sharing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DownloadHistory(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.env = {key: os.environ.get(key) for key in ("SUGARSCRAPER_HOME", "SUGARSCRAPER_DOWNLOADS")}
+        os.environ["SUGARSCRAPER_HOME"] = str(self.home)
+        os.environ["SUGARSCRAPER_DOWNLOADS"] = str(self.home / "downloads")
+        import importlib
+
+        import sugarscraper.browser as browser
+        import sugarscraper.history as history
+
+        importlib.reload(browser)
+        importlib.reload(history)
+        self.history = history
+        self.reel = {
+            "shortcode": "AAAAAAAAAAA",
+            "kind": collect.KIND_REEL,
+            "url": "https://www.instagram.com/someone/reel/AAAAAAAAAAA/",
+            "posted_at": "2026-12-02T16:40:00+00:00",
+        }
+        self.post = {
+            "shortcode": "BBBBBBBBBBB",
+            "kind": collect.KIND_POST,
+            "url": "https://www.instagram.com/p/BBBBBBBBBBB/",
+            "posted_at": "2026-12-01T15:49:00+00:00",
+        }
+
+    def tearDown(self) -> None:
+        for key, value in self.env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def test_saved_item_is_remembered(self) -> None:
+        self.assertFalse(self.history.has("someone", "AAAAAAAAAAA", "video"))
+        self.history.add("someone", self.reel, ["C:/x/AAAAAAAAAAA.mp4"], mode="video")
+        self.assertTrue(self.history.has("someone", "AAAAAAAAAAA", "video"))
+        self.assertFalse(self.history.has("someone", "AAAAAAAAAAA", "images"))
+        self.assertFalse(self.history.has("someone", "BBBBBBBBBBB"))
+
+    def test_photo_post_is_remembered_as_images(self) -> None:
+        self.history.add("someone", self.post, ["C:/x/BBBBBBBBBBB_01.jpg", "C:/x/BBBBBBBBBBB_02.jpg"], mode="images")
+        self.assertTrue(self.history.has("someone", "BBBBBBBBBBB", "images"))
+        self.assertFalse(self.history.has("someone", "BBBBBBBBBBB", "video"))
+        entry = self.history.entries("someone", mode="images")[0]
+        self.assertEqual(entry["count"], 2)
+        self.assertEqual(entry["kind"], collect.KIND_POST)
+
+    def test_same_item_is_stored_once(self) -> None:
+        self.history.add("someone", self.reel, ["C:/x/a.mp4"], mode="video", at="2026-12-01T00:00:00+00:00")
+        self.history.add("someone", self.reel, ["C:/x/b.mp4"], mode="video", at="2026-12-02T00:00:00+00:00")
+        entries = self.history.entries("someone")
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["files"], ["C:\\x\\b.mp4"] if os.name == "nt" else ["C:/x/b.mp4"])
+        self.assertEqual(entries[0]["at"], "2026-12-02T00:00:00+00:00")
+
+    def test_entries_are_newest_first_across_modes(self) -> None:
+        self.history.add("someone", self.reel, ["C:/x/a.mp4"], mode="video", at="2026-12-01T00:00:00+00:00")
+        self.history.add("someone", self.post, ["C:/x/b.jpg"], mode="images", at="2026-12-03T00:00:00+00:00")
+        self.assertEqual([item["shortcode"] for item in self.history.entries("someone")], ["BBBBBBBBBBB", "AAAAAAAAAAA"])
+
+    def test_forget_and_clear(self) -> None:
+        self.history.add("someone", self.reel, ["C:/x/a.mp4"], mode="video")
+        self.history.add("someone", self.post, ["C:/x/b.jpg"], mode="images")
+        self.assertEqual(self.history.forget("someone", "AAAAAAAAAAA"), 1)
+        self.assertFalse(self.history.has("someone", "AAAAAAAAAAA"))
+        self.assertEqual(self.history.total("someone"), 1)
+        self.assertEqual(self.history.clear("someone"), 1)
+        self.assertEqual(self.history.total("someone"), 0)
+        self.assertFalse(self.history.current_path().exists() and self.history.load("someone"))

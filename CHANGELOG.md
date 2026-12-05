@@ -5,6 +5,19 @@ not repeated here — see [lem0nbleach/sugar-scraper](https://github.com/lem0nbl
 
 Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors them.
 
+## 0.2.8
+
+- **Download history.** Every finished download is recorded in
+  `~/.sugar-scraper/data/history.json` (shortcode, kind, url, mode, files, time) — it comes
+  from the app's own records, not from listing the downloads folder.
+- **Select videos / Select images skip what is already downloaded.** Rows that are in the
+  history show `✓` in front of the date and are dimmed; the log says how many were skipped.
+  `sugar download` follows the same rule and takes `--force` to fetch them again.
+- **History window** (top bar, next to Refresh): every remembered download, newest first, with
+  *Download again*, *Open file*, *Open folder* and *Forget*.
+- `sugar history [-u HANDLE] [--forget SHORTCODE] [--clear]` prints the same list in a
+  terminal.
+
 ## 0.2.7
 
 - **Typography.** Two optical faces (Segoe UI Variable *Display* for headings, *Text* for

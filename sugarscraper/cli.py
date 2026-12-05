@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import browser, collect, download as downloader, firefox, remote, store
+from . import (browser, collect, download as downloader, firefox, history, remote, store)
 
 DEFAULT_USERNAME = "angelina.zhq"
 BROWSERS = ("firefox", "chromium")
@@ -106,7 +106,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Download both: the video of each reel and the photos of each post, in one run",
     )
+    fetch.add_argument(
+        "--force",
+        action="store_true",
+        help="Download even items that are already in the history",
+    )
     fetch.set_defaults(func=cmd_download)
+
+    remembered = sub.add_parser(
+        "history", help="Show what has already been downloaded"
+    )
+    remembered.add_argument(
+        "-u", "--username", default=None, help="Account to show (default: last used)"
+    )
+    remembered.add_argument(
+        "--forget", default=None, metavar="SHORTCODE", help="Forget one item"
+    )
+    remembered.add_argument(
+        "--clear", action="store_true", help="Forget everything for this account"
+    )
+    remembered.set_defaults(func=cmd_history)
 
     return parser
 
@@ -376,6 +395,30 @@ def cmd_download(args: argparse.Namespace) -> None:
         if match:
             username = match.group(1)
 
+    account = username or "unfiled"
+    if not getattr(args, "force", False):
+        wanted = "images" if args.images else ("audio" if args.audio else "video")
+        keep: list[str] = []
+        skipped = 0
+        for url in urls:
+            code = downloader.shortcode_from_url(url) or ""
+            mode = wanted
+            if not args.images and not args.audio and "/p/" in url:
+                mode = "images"
+            if code and history.has(account, code, mode):
+                skipped += 1
+                continue
+            keep.append(url)
+        if skipped:
+            print(
+                f"Skipping {skipped} item(s) already in the history. "
+                "Use --force to download them again."
+            )
+        urls = keep
+        if not urls:
+            print("Everything in that selection is already downloaded.")
+            return
+
     out_dir = (
         Path(args.output).expanduser()
         if args.output
@@ -397,6 +440,7 @@ def cmd_download(args: argparse.Namespace) -> None:
         images=args.images,
         video=args.video,
         both=getattr(args, "both", False),
+        account=account,
     )
     if failures:
         print(
@@ -421,6 +465,7 @@ def download_many(
     images: bool = False,
     video: bool = False,
     both: bool = False,
+    account: str | None = None,
 ) -> int:
     failures = 0
     for url in urls:
@@ -440,19 +485,60 @@ def download_many(
         if video and is_post:
             print("  note: photo post, saving its photos instead of a video")
         target_dir = out_dir.parent / "images" if wants_images and not images else out_dir
+        saved: list[Path] = []
         try:
             if wants_images:
                 target_dir.mkdir(parents=True, exist_ok=True)
                 paths = downloader.download_images(url, target_dir, cookie)
                 for path in paths:
                     print(f"  saved to {path}")
+                saved = [Path(str(path)) for path in paths]
             else:
                 path = downloader.download(url, out_dir, cookie, audio=audio)
                 print(f"  saved to {path}")
+                saved = [Path(str(path))]
         except downloader.DownloadFailed as exc:
             failures += 1
             print(f"  failed: {exc}")
+        if saved:
+            code = downloader.shortcode_from_url(url) or ""
+            history.add(
+                account or "unfiled",
+                {
+                    "shortcode": code,
+                    "kind": collect.KIND_POST if is_post else collect.KIND_REEL,
+                    "url": url,
+                },
+                saved,
+                mode="images" if wants_images else ("audio" if audio else "video"),
+            )
     return failures
+
+
+def cmd_history(args: argparse.Namespace) -> None:
+    payload = store.load(getattr(args, "username", None))
+    account = getattr(args, "username", None) or (payload or {}).get("username") or "unfiled"
+    if args.clear:
+        removed = history.clear(account)
+        print(f"Cleared {removed} history entr(y/ies) for @{account}.")
+        return
+    if args.forget:
+        removed = history.forget(account, args.forget)
+        print(f"Forgot {removed} entr(y/ies) for {args.forget}.")
+        return
+    items = history.load(account)
+    if not items:
+        print(f"No downloads recorded yet for @{account}.")
+        return
+    print(f"@{account} - {len(items)} remembered download(s), newest first\n")
+    for item in items:
+        when = str(item.get("at") or "").replace("T", " ")[:16]
+        kind = "post" if item.get("kind") == collect.KIND_POST else "reel"
+        count = item.get("count") or len(item.get("files") or [])
+        print(
+            f"  {when}  {kind:>4}  {item.get('mode', 'video'):<6}  "
+            f"{count:>2} file(s)  {item.get('shortcode')}  {item.get('url')}"
+        )
 
 
 def select(selection: str, reels: list[dict]) -> list[str]:
