@@ -350,3 +350,31 @@ class RenderedPageParsing(unittest.TestCase):
         media = download.media_from_rendered("<html><body>nothing</body></html>", "ABC")
         self.assertIsNone(media["video"])
         self.assertEqual(media["images"], [])
+
+
+class OriginalImageSize(unittest.TestCase):
+    """Photos must come from the biggest candidate the page advertises."""
+
+    def test_widest_candidate_wins(self) -> None:
+        block = {
+            "candidates": [
+                {"width": 640, "height": 640, "url": "https://cdn/small.jpg?stp=s640x640"},
+                {"width": 2643, "height": 3524, "url": "https://cdn/orig.jpg?stp=cmp1"},
+                {"width": 1080, "height": 1440, "url": "https://cdn/mid.jpg?stp=s1080x1440"},
+            ]
+        }
+        self.assertEqual(download._widest_image(block), "https://cdn/orig.jpg?stp=cmp1")
+
+    def test_signed_url_is_left_alone(self) -> None:
+        url = "https://scontent.cdninstagram.com/v/t51/x.jpg?stp=dst-jpg_e35_s640x640&_nc_ht=host&oe=ABC"
+        block = {"candidates": [{"width": 2643, "height": 3524, "url": url}]}
+        self.assertEqual(download._widest_image(block), url)
+
+    def test_candidates_without_height_still_compare_by_width(self) -> None:
+        block = {
+            "candidates": [
+                {"width": 640, "url": "https://cdn/small.jpg"},
+                {"width": 1440, "url": "https://cdn/big.jpg"},
+            ]
+        }
+        self.assertEqual(download._widest_image(block), "https://cdn/big.jpg")

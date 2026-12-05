@@ -3416,10 +3416,15 @@ class HistoryWindow(tk.Toplevel):
         self.tree = ttk.Treeview(
             card,
             columns=columns,
-            show="headings",
+            show="tree headings",
             style="History.Treeview",
             selectmode="browse",
         )
+        self._photos: dict[str, ImageTk.PhotoImage] = {}
+        self._pending_thumbs: set[str] = set()
+        self._thumb_queue: queue.Queue[str] = queue.Queue()
+        self.tree.heading("#0", text="COVER")
+        self.tree.column("#0", width=64, stretch=False, anchor="center")
         for column, title, width, anchor in (
             ("when", "DOWNLOADED", 150, "w"),
             ("kind", "TYPE", 140, "w"),
@@ -3454,8 +3459,74 @@ class HistoryWindow(tk.Toplevel):
         close_button.pack(side="right")
 
         self.reload()
+        self.after(250, self._poll_thumbs)
 
     # ---------------------------------------------------------------- helpers
+
+    def _placeholder(self) -> ImageTk.PhotoImage:
+        cached = getattr(self, "_placeholder_photo", None)
+        if cached is not None:
+            return cached
+        photo = Image.new("RGB", (44, 62), CARD_ALT)
+        self._placeholder_photo = ImageTk.PhotoImage(photo)
+        return self._placeholder_photo
+
+    def _photo(self, path: Path) -> ImageTk.PhotoImage:
+        with Image.open(path) as image:
+            image = ImageOps.exif_transpose(image).convert("RGB")
+            image.thumbnail((44, 62), Image.Resampling.LANCZOS)
+            canvas = Image.new("RGB", (44, 62), CARD_BG)
+            offset = ((44 - image.width) // 2, (62 - image.height) // 2)
+            canvas.paste(image, offset, self.app._round_mask(image.size, 6))
+            return ImageTk.PhotoImage(canvas)
+
+    def _photo_for(self, entry: dict[str, Any]) -> ImageTk.PhotoImage:
+        code = str(entry.get("shortcode") or "")
+        cached = self._photos.get(code)
+        if cached is not None:
+            return cached
+        photo = self._placeholder()
+        try:
+            path = thumbs.list_path(code)
+            if path.is_file():
+                photo = self._photo(path)
+        except Exception:
+            photo = self._placeholder()
+        self._photos[code] = photo
+        if code and not thumbs.has(code) and code not in self._pending_thumbs:
+            self._pending_thumbs.add(code)
+            threading.Thread(target=self._fetch_thumb, args=(entry,), daemon=True).start()
+        return photo
+
+    def _fetch_thumb(self, entry: dict[str, Any]) -> None:
+        record = self._record(entry)
+        record["shortcode"] = entry.get("shortcode")
+        try:
+            thumbs.fetch(record, self.app._cookie_file())
+        except Exception:
+            pass
+        self._thumb_queue.put(str(entry.get("shortcode") or ""))
+
+    def _poll_thumbs(self) -> None:
+        if not self.winfo_exists():
+            return
+        updated = False
+        while True:
+            try:
+                code = self._thumb_queue.get_nowait()
+            except queue.Empty:
+                break
+            self._photos.pop(code, None)
+            self._pending_thumbs.discard(code)
+            updated = True
+        if updated:
+            for index, entry in enumerate(self.entries):
+                if str(entry.get("shortcode") or "") in self._pending_thumbs:
+                    continue
+                iid = str(index)
+                if self.tree.exists(iid):
+                    self.tree.item(iid, image=self._photo_for(entry))
+        self.after(400, self._poll_thumbs)
 
     def reload(self) -> None:
         self.entries = history.load(self.app.username)
@@ -3470,6 +3541,7 @@ class HistoryWindow(tk.Toplevel):
                 "",
                 "end",
                 iid=str(index),
+                image=self._photo_for(entry),
                 values=(when[:16], label, entry.get("count") or len(entry.get("files") or []), entry.get("url", "")),
                 tags=(tag,),
             )

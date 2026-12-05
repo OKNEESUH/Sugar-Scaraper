@@ -212,8 +212,8 @@ from the app's own links, never by listing the downloads folder.
 - **Select videos** / **Select images** still select everything. When you press the download
   button, a dialog says how many of the picked items were saved before and asks whether to
   fetch them again — **Yes** re-downloads them, **No** cancels and touches nothing.
-- **History** (top bar) opens the list: download again, open the file or its folder, or forget
-  an entry.
+- **History** (top bar) opens the list with a **cover thumbnail on every row**: download again,
+  open the file or its folder, or forget an entry.
 - A download runs in the background: the window stays usable, **Open downloads** works while it
   runs, and the ACTIVITY strip grows a progress bar that names the item being fetched
   (`Downloading 3 / 12 · DgdAa94Rnv5 · 64%`).
@@ -256,8 +256,8 @@ Downloading images never goes through yt-dlp's video path — an image post has 
 formats, and yt-dlp correctly reports `There is no video in this post`. Instead:
 
 1. If the post is a carousel that yt-dlp can describe, its per-slide metadata is used.
-2. Otherwise the post page is read directly: the widest URL in each `image_versions2`
-   candidate set wins, with `display_url` and finally `og:image` as fallbacks.
+2. Otherwise the post is opened in a real browser and the **widest** candidate in each
+   `image_versions2` set wins, with `display_url` and finally `og:image` as fallbacks.
 
 Photos are written as `<shortcode>.jpg` (single) or `<shortcode>_01.jpg`, `_02`, …
 (carousel), deduplicated by content hash and size-capped at 24 MB per file.

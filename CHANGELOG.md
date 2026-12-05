@@ -5,6 +5,14 @@ not repeated here — see [lem0nbleach/sugar-scraper](https://github.com/lem0nbl
 
 Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors them.
 
+## 0.2.12
+
+- Photos are saved from the **widest** candidate the post advertises, so a carousel slide
+  lands as the 3024 px original instead of a 150 px thumbnail (the CDN URLs are signed, so
+  the `stp` parameter is left untouched).
+- **History** rows carry a cover thumbnail, fetched in the background and cached next to
+  the list thumbnails.
+
 ## 0.2.11
 
 - Read the post in a real browser when Instagram answers plain HTTP with an

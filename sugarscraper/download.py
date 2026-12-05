@@ -235,7 +235,7 @@ def _best_video(nodes: list[dict[str, object]]) -> str | None:
             candidate = version.get("url")
             if not isinstance(candidate, str) or not candidate.startswith("http"):
                 continue
-            area = int(version.get("width") or 0) * int(version.get("height") or 0)
+            area = int(version.get("width") or 0) * int(version.get("height") or 1)
             if area > best_area:
                 best_area = area
                 best_url = candidate
@@ -260,19 +260,20 @@ def _images_from_nodes(nodes: list[dict[str, object]]) -> list[str]:
 
 
 def _widest_image(block: object) -> str | None:
+    """Pick the largest candidate; Instagram's URLs are signed, so leave them alone."""
     if not isinstance(block, dict):
         return None
     best_url: str | None = None
-    best_width = -1
+    best_area = -1
     for candidate in block.get("candidates") or []:
         if not isinstance(candidate, dict):
             continue
         url = candidate.get("url")
         if not isinstance(url, str) or not url.startswith("http"):
             continue
-        width = int(candidate.get("width") or 0)
-        if width > best_width:
-            best_width = width
+        area = int(candidate.get("width") or 0) * int(candidate.get("height") or 1)
+        if area > best_area:
+            best_area = area
             best_url = url
     return best_url
 
@@ -489,7 +490,7 @@ def _collect_image_urls(
     cookie_header: str | None,
 ) -> list[str]:
     problems: list[str] = []
-    for collector in (_images_from_ytdlp, _images_from_page, _images_from_rendered):
+    for collector in (_images_from_rendered, _images_from_ytdlp, _images_from_page):
         try:
             found = collector(url, cookiefile, cookie_header)
         except DownloadFailed as exc:
