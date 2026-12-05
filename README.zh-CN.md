@@ -210,7 +210,10 @@ Sugar Scraper 会记住哪些内容已经下载过。记录写在 `~/.sugar-scra
 
 ## 下载失败的回退
 
-yt-dlp 有时会拿到 Instagram 的空响应（报 `Failed to parse JSON`）。这时程序会自己抓一次帖子页面，从页面数据里的 `video_url` / `video_versions` / `og:video` 取出视频地址再下载，进度条照常工作；音频模式会再用 ffmpeg 转成 mp3。
+Instagram 有时会给 yt-dlp 一份空响应（`Failed to parse JSON`）。这时程序会用真实浏览器
+（Playwright + 你已登录的 profile）打开这条帖子，再从页面自己的 JSON
+（`PolarisPostRootQuery`）里取出视频地址和每张轮播图 —— 私有 API 被限流时这条路依然可用。
+两条路都失败时，日志里会同时给出两边的原因。
 
 ## 更新
 

@@ -5,6 +5,15 @@ not repeated here — see [lem0nbleach/sugar-scraper](https://github.com/lem0nbl
 
 Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors them.
 
+## 0.2.11
+
+- Read the post in a real browser when Instagram answers plain HTTP with an
+  empty body: the page's own `PolarisPostRootQuery` JSON still carries the
+  video and every carousel photo, so `Download video` and `Download images`
+  keep working while the private API is rate limited.
+- yt-dlp's own `ERROR:` lines no longer leak into the activity log — the
+  fallback's outcome is what gets reported.
+
 ## 0.2.10
 
 - **Downloads survive Instagram's empty replies.** When yt-dlp gets a blank body

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import html as html_lib
+import json
 import re
 import subprocess
 import urllib.error
@@ -40,6 +42,22 @@ _OG_VIDEO = re.compile(
     r'<meta[^>]+property=["\']og:video["\'][^>]+content=["\']([^"\']+)["\']',
     re.IGNORECASE,
 )
+
+
+class _QuietLogger:
+    """yt-dlp prints its own ERROR lines; ours carries the useful detail."""
+
+    def debug(self, message: str) -> None:
+        pass
+
+    def info(self, message: str) -> None:
+        pass
+
+    def warning(self, message: str) -> None:
+        pass
+
+    def error(self, message: str) -> None:
+        pass
 
 
 class DownloadFailed(RuntimeError):
@@ -93,7 +111,7 @@ def _download_from_page(
     page = _fetch_page(url, cookie_header)
     media_url = _video_from_page(page)
     if not media_url:
-        raise DownloadFailed("the post page did not include a video URL")
+        media_url = rendered_media(url).get("video")
     suffix = Path(urlparse(media_url).path).suffix.lower() or ".mp4"
     video_path = out_dir / f"{shortcode}{suffix}"
     _fetch_stream(media_url, video_path, cookie_header, progress)
@@ -122,6 +140,141 @@ def _video_from_page(page: str) -> str | None:
     if og_video and og_video.group(1).startswith("https://"):
         return og_video.group(1)
     return None
+
+
+_JSON_SCRIPT = re.compile(
+    r'<script[^>]*type="application/json"[^>]*>(.*?)</script>', re.DOTALL
+)
+
+
+def rendered_media(url: str) -> dict[str, object]:
+    """Open a post in a real browser and read the media out of the page's own JSON.
+
+    Instagram stopped shipping the post JSON inside the HTML it returns to plain
+    HTTP clients, but the page still renders from a ``PolarisPostRootQuery`` blob
+    once the browser runs its JavaScript. That blob is what this reads.
+    """
+    try:
+        from . import browser
+    except Exception as exc:  # pragma: no cover - import problems are fatal
+        raise DownloadFailed(f"reading the post needs the browser helper: {exc}") from exc
+
+    try:
+        with browser.browser_context(
+            headless=True, engine="firefox", import_firefox=False
+        ) as context:
+            page = context.new_page()
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            page.wait_for_timeout(4_000)
+            html = page.content()
+    except DownloadFailed:
+        raise
+    except Exception as exc:
+        raise DownloadFailed(f"the browser could not open the post: {exc}") from exc
+
+    return media_from_rendered(html, shortcode_from_url(url))
+
+
+def media_from_rendered(html: str, shortcode: str | None = None) -> dict[str, object]:
+    """Pull the video URL and every photo URL out of a rendered post page."""
+    if not html:
+        return {"video": None, "images": [], "code": None}
+
+    nodes: list[dict[str, object]] = []
+    for block in _JSON_SCRIPT.finditer(html):
+        text = block.group(1)
+        if "video_versions" not in text and "image_versions2" not in text:
+            continue
+        try:
+            data = json.loads(html_lib.unescape(text))
+        except (ValueError, TypeError):
+            continue
+        nodes.extend(_media_nodes(data))
+
+    if not nodes:
+        return {"video": None, "images": [], "code": None}
+
+    matching = [node for node in nodes if shortcode and node.get("code") == shortcode]
+    pool = matching or nodes
+
+    video = _best_video(pool)
+    images = _images_from_nodes(pool if not video else [node for node in pool if node.get("video_versions")])
+    if not images:
+        images = _images_from_nodes(pool)
+    code = None
+    for node in pool:
+        if isinstance(node.get("code"), str):
+            code = node["code"]
+            break
+    return {"video": video, "images": images, "code": code}
+
+
+def _media_nodes(node: object) -> list[dict[str, object]]:
+    from collections import deque
+
+    found: list[dict[str, object]] = []
+    queue = deque([node])
+    while queue:
+        current = queue.popleft()
+        if isinstance(current, dict):
+            if "video_versions" in current or "image_versions2" in current:
+                found.append(current)
+            queue.extend(current.values())
+        elif isinstance(current, list):
+            queue.extend(current)
+    return found
+
+
+def _best_video(nodes: list[dict[str, object]]) -> str | None:
+    best_url: str | None = None
+    best_area = -1
+    for node in nodes:
+        for version in node.get("video_versions") or []:
+            if not isinstance(version, dict):
+                continue
+            candidate = version.get("url")
+            if not isinstance(candidate, str) or not candidate.startswith("http"):
+                continue
+            area = int(version.get("width") or 0) * int(version.get("height") or 0)
+            if area > best_area:
+                best_area = area
+                best_url = candidate
+    return best_url
+
+
+def _images_from_nodes(nodes: list[dict[str, object]]) -> list[str]:
+    urls: list[str] = []
+    for node in nodes:
+        carousel = node.get("carousel_media") or []
+        if isinstance(carousel, list) and carousel:
+            for entry in carousel:
+                if isinstance(entry, dict):
+                    url = _widest_image(entry.get("image_versions2"))
+                    if url:
+                        urls.append(url)
+            continue
+        url = _widest_image(node.get("image_versions2"))
+        if url:
+            urls.append(url)
+    return _unique(urls)
+
+
+def _widest_image(block: object) -> str | None:
+    if not isinstance(block, dict):
+        return None
+    best_url: str | None = None
+    best_width = -1
+    for candidate in block.get("candidates") or []:
+        if not isinstance(candidate, dict):
+            continue
+        url = candidate.get("url")
+        if not isinstance(url, str) or not url.startswith("http"):
+            continue
+        width = int(candidate.get("width") or 0)
+        if width > best_width:
+            best_width = width
+            best_url = url
+    return best_url
 
 
 def _fetch_stream(
@@ -218,6 +371,8 @@ def _download_with_ytdlp(
         "overwrites": False,
         "quiet": True,
         "no_warnings": True,
+        "noprogress": True,
+        "logger": _QuietLogger(),
     }
     if audio:
         options["format"] = "bestaudio/best"
@@ -334,7 +489,7 @@ def _collect_image_urls(
     cookie_header: str | None,
 ) -> list[str]:
     problems: list[str] = []
-    for collector in (_images_from_ytdlp, _images_from_page):
+    for collector in (_images_from_ytdlp, _images_from_page, _images_from_rendered):
         try:
             found = collector(url, cookiefile, cookie_header)
         except DownloadFailed as exc:
@@ -360,6 +515,8 @@ def _images_from_ytdlp(
         "skip_download": True,
         "quiet": True,
         "no_warnings": True,
+        "noprogress": True,
+        "logger": _QuietLogger(),
         "socket_timeout": 20,
     }
     if cookiefile is not None and Path(cookiefile).exists():
@@ -391,6 +548,17 @@ def _images_from_info(info: object) -> list[str]:
         if _is_photo_url(candidate):
             urls.append(str(candidate))
     return urls
+
+
+def _images_from_rendered(
+    url: str,
+    _cookiefile: Path | None,
+    _cookie_header: str | None,
+) -> list[str]:
+    found = rendered_media(url).get("images") or []
+    if not found:
+        raise DownloadFailed("the rendered page did not include any photo")
+    return [str(item) for item in found]
 
 
 def _images_from_page(

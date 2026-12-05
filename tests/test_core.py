@@ -283,3 +283,70 @@ class DownloadHistory(unittest.TestCase):
         self.assertEqual(self.history.clear("someone"), 1)
         self.assertEqual(self.history.total("someone"), 0)
         self.assertFalse(self.history.current_path().exists() and self.history.load("someone"))
+
+
+class RenderedPageParsing(unittest.TestCase):
+    """The page's own JSON still carries the media when the HTML shell does not."""
+
+    def build(self, payload: dict) -> str:
+        import html
+        import json
+
+        blob = json.dumps(payload)
+        return (
+            "<html><body><video></video>"
+            f'<script type="application/json">{html.escape(blob)}</script>'
+            "</body></html>"
+        )
+
+    def test_reads_the_widest_video(self) -> None:
+        page = self.build(
+            {
+                "data": {
+                    "node": {
+                        "code": "ABC",
+                        "video_versions": [
+                            {"width": 480, "height": 854, "url": "https://cdn/x-480.mp4"},
+                            {"width": 1080, "height": 1920, "url": "https://cdn/x-1080.mp4"},
+                        ],
+                    }
+                }
+            }
+        )
+        media = download.media_from_rendered(page, "ABC")
+        self.assertEqual(media["video"], "https://cdn/x-1080.mp4")
+        self.assertEqual(media["code"], "ABC")
+
+    def test_reads_every_carousel_slide(self) -> None:
+        page = self.build(
+            {
+                "items": [
+                    {
+                        "code": "PHOTOS",
+                        "carousel_media": [
+                            {
+                                "image_versions2": {
+                                    "candidates": [
+                                        {"width": 640, "url": "https://cdn/a-640.jpg"},
+                                        {"width": 1440, "url": "https://cdn/a-1440.jpg"},
+                                    ]
+                                }
+                            },
+                            {
+                                "image_versions2": {
+                                    "candidates": [{"width": 1440, "url": "https://cdn/b-1440.jpg"}]
+                                }
+                            },
+                        ],
+                    }
+                ]
+            }
+        )
+        media = download.media_from_rendered(page, "PHOTOS")
+        self.assertIsNone(media["video"])
+        self.assertEqual(media["images"], ["https://cdn/a-1440.jpg", "https://cdn/b-1440.jpg"])
+
+    def test_ignores_pages_without_media_json(self) -> None:
+        media = download.media_from_rendered("<html><body>nothing</body></html>", "ABC")
+        self.assertIsNone(media["video"])
+        self.assertEqual(media["images"], [])

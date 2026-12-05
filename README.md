@@ -182,7 +182,7 @@ sugar sync -n 5
 # Include regular posts (photo posts and carousels) as well as reels.
 sugar sync --posts
 
-# If yt-dlp is handed an empty reply, the post page is read directly instead.
+# If yt-dlp is handed an empty reply, the post is opened in a real browser and read from the page's own JSON (`PolarisPostRootQuery`) instead — that still carries the video and every carousel photo while the private API is rate limited.
 # Download modes are mutually exclusive; each writes to its own folder.
 sugar download 1 --video        # mp4 only          -> video/
 sugar download 1 --images       # photos only       -> images/
