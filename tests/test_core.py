@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("SUGARSCRAPER_NO_REMOTE", "1")
@@ -175,6 +176,34 @@ class Sharing(unittest.TestCase):
         self.assertIsNotNone(clean)
         self.assertNotIn("secret", json.dumps(clean))
         self.assertEqual(clean["reels"][0]["shortcode"], "AAAAAAAAAAA")
+
+
+class VideoPageParsing(unittest.TestCase):
+    def test_video_url_field(self) -> None:
+        page = '{"video_url":"https:\\/\\/example.com\\/clip.mp4","x":1}'
+        self.assertEqual(download._video_from_page(page), "https://example.com/clip.mp4")
+
+    def test_video_versions_picks_widest(self) -> None:
+        page = (
+            '{"video_versions":['
+            '{"width":320,"url":"https://cdn.small.mp4"},'
+            '{"width":1080,"url":"https://cdn.big.mp4"}]}'
+        )
+        self.assertEqual(download._video_from_page(page), "https://cdn.big.mp4")
+
+    def test_og_video_fallback(self) -> None:
+        page = '<meta property="og:video" content="https://cdn/og.mp4">'
+        self.assertEqual(download._video_from_page(page), "https://cdn/og.mp4")
+
+    def test_photo_page_has_no_video(self) -> None:
+        page = '{"image_versions2":{"candidates":[{"width":10,"url":"https://cdn/a.jpg"}]}}'
+        self.assertIsNone(download._video_from_page(page))
+
+    def test_download_falls_back_to_the_page(self) -> None:
+        with mock.patch.object(download, "_download_with_ytdlp", side_effect=download.DownloadFailed("boom")), \
+                mock.patch.object(download, "_download_from_page", return_value=Path("ok.mp4")) as fallback:
+            self.assertEqual(download.download("https://instagram.com/reel/x/", Path(".")), Path("ok.mp4"))
+        fallback.assert_called_once()
 
 
 if __name__ == "__main__":

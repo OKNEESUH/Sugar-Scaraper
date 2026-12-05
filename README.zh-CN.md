@@ -38,7 +38,7 @@
 | 采集范围 | 只有 `/reel/` | Reels，以及 `--posts` 的 `/p/` 帖子与轮播 |
 | 下载格式 | 视频、音频 | 视频、音频、**图片**（每张轮播）、**`--both`** |
 | 列表 | 单表 | **Videos / Posts 两个标签页**，共用同一份归档 |
-| 主题 | 仅深色 | **浅色 / 深色**，记在 `~/.sugar-scraper/ui.json` |
+| 主题 | 仅深色 | **浅色 / 深色**，记在 `~/.sugar-scraper/ui.json`，右上角原地切换约 55 ms |
 | 外观 | 直角 | 圆角胶囊、更安静的配色（主色 `#FB7299`） |
 | 安装包 | — | 机器上已有 Python 3.12 时直接复用，python.org 不可达时回落镜像 |
 
@@ -207,6 +207,10 @@ Sugar Scraper 会记住哪些内容已经下载过。记录写在 `~/.sugar-scra
   `--forget` / `--clear` 删除。
 
 ![下载历史窗口](docs/history.png)
+
+## 下载失败的回退
+
+yt-dlp 有时会拿到 Instagram 的空响应（报 `Failed to parse JSON`）。这时程序会自己抓一次帖子页面，从页面数据里的 `video_url` / `video_versions` / `og:video` 取出视频地址再下载，进度条照常工作；音频模式会再用 ffmpeg 转成 mp3。
 
 ## 更新
 

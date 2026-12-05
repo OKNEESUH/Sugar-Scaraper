@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
 MAX_IMAGE_BYTES = 24 * 1024 * 1024
+MAX_VIDEO_BYTES = 512 * 1024 * 1024
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -29,6 +31,15 @@ _OG_IMAGE = re.compile(
     r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
     re.IGNORECASE,
 )
+_VIDEO_URL = re.compile(r'"video_url"\s*:\s*"([^"]+)"')
+_VIDEO_BLOCK = re.compile(r'"video_versions"\s*:\s*\[(.*?)\]', re.DOTALL)
+_VIDEO_CANDIDATE = re.compile(
+    r'"width"\s*:\s*(\d+)[^{}]*?"url"\s*:\s*"([^"]+)"', re.DOTALL
+)
+_OG_VIDEO = re.compile(
+    r'<meta[^>]+property=["\']og:video["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
 
 
 class DownloadFailed(RuntimeError):
@@ -41,6 +52,152 @@ def shortcode_from_url(url: str) -> str | None:
 
 
 def download(
+    url: str,
+    out_dir: Path,
+    cookiefile: Path | None = None,
+    *,
+    audio: bool = False,
+    progress: Callable[[float], None] | None = None,
+) -> Path:
+    """Save one post's video (or its audio) and return the file.
+
+    yt-dlp does most of the work, but Instagram sometimes answers it with an
+    empty body ("Failed to parse JSON"). The post page itself still carries the
+    media URL, so that is the fallback.
+    """
+    try:
+        return _download_with_ytdlp(
+            url, out_dir, cookiefile, audio=audio, progress=progress
+        )
+    except DownloadFailed as first:
+        try:
+            return _download_from_page(
+                url, out_dir, cookiefile, audio=audio, progress=progress
+            )
+        except DownloadFailed as second:
+            raise DownloadFailed(f"{first} | page fallback: {second}") from second
+
+
+def _download_from_page(
+    url: str,
+    out_dir: Path,
+    cookiefile: Path | None,
+    *,
+    audio: bool,
+    progress: Callable[[float], None] | None,
+) -> Path:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shortcode = shortcode_from_url(url) or "reel"
+    cookie_header = _cookie_header(cookiefile)
+    page = _fetch_page(url, cookie_header)
+    media_url = _video_from_page(page)
+    if not media_url:
+        raise DownloadFailed("the post page did not include a video URL")
+    suffix = Path(urlparse(media_url).path).suffix.lower() or ".mp4"
+    video_path = out_dir / f"{shortcode}{suffix}"
+    _fetch_stream(media_url, video_path, cookie_header, progress)
+    if not audio:
+        return video_path
+    return _extract_audio(video_path, out_dir / f"{shortcode}.mp3")
+
+
+def _video_from_page(page: str) -> str | None:
+    if not page:
+        return None
+    page = page.replace("\\/", "/").replace("\\u0026", "&")
+    direct = _VIDEO_URL.search(page)
+    if direct and direct.group(1).startswith("https://"):
+        return direct.group(1)
+    candidates = [
+        (int(width), video_url)
+        for width, video_url in _VIDEO_CANDIDATE.findall(
+            "".join(block.group(1) for block in _VIDEO_BLOCK.finditer(page))
+        )
+        if video_url.startswith("https://")
+    ]
+    if candidates:
+        return max(candidates, key=lambda pair: pair[0])[1]
+    og_video = _OG_VIDEO.search(page)
+    if og_video and og_video.group(1).startswith("https://"):
+        return og_video.group(1)
+    return None
+
+
+def _fetch_stream(
+    url: str,
+    target: Path,
+    cookie_header: str | None,
+    progress: Callable[[float], None] | None,
+) -> Path:
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "*/*",
+        "Referer": "https://www.instagram.com/",
+    }
+    if cookie_header:
+        headers["Cookie"] = cookie_header
+    request = urllib.request.Request(url, headers=headers)
+    tmp = target.with_name(target.name + ".part")
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            total = int(response.headers.get("Content-Length") or 0)
+            done = 0
+            with tmp.open("wb") as handle:
+                while True:
+                    chunk = response.read(256 * 1024)
+                    if not chunk:
+                        break
+                    done += len(chunk)
+                    if done > MAX_VIDEO_BYTES:
+                        raise DownloadFailed("the video is larger than 512 MB")
+                    handle.write(chunk)
+                    if progress is not None and total:
+                        progress(min(100.0, done * 100.0 / total))
+    except (urllib.error.URLError, OSError) as exc:
+        tmp.unlink(missing_ok=True)
+        raise DownloadFailed(f"Could not download {url}: {exc}") from exc
+    except DownloadFailed:
+        tmp.unlink(missing_ok=True)
+        raise
+    if not tmp.exists() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        raise DownloadFailed("Instagram returned an empty video.")
+    tmp.replace(target)
+    if progress is not None:
+        progress(100.0)
+    return target
+
+
+def _extract_audio(source: Path, target: Path) -> Path:
+    try:
+        import imageio_ffmpeg
+
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:  # pragma: no cover - depends on the machine
+        raise DownloadFailed(f"turning the video into mp3 needs ffmpeg: {exc}") from exc
+    result = subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(source),
+            "-vn",
+            "-acodec",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            str(target),
+        ],
+        capture_output=True,
+    )
+    if result.returncode != 0 or not target.exists():
+        raise DownloadFailed("ffmpeg could not turn the video into mp3.")
+    source.unlink(missing_ok=True)
+    return target
+
+
+def _download_with_ytdlp(
     url: str,
     out_dir: Path,
     cookiefile: Path | None = None,

@@ -926,13 +926,106 @@ class App:
             button.configure(fg=ACCENT if on else TEXT)
 
     def toggle_theme(self) -> None:
-        try:
-            index = self.notebook.index(self.notebook.select())
-        except tk.TclError:
-            index = 0
+        old = {key: globals()[key] for key in THEMES["light"] if key != "CAL_FILLS"}
         self.theme = "dark" if self.theme == "light" else "light"
         _save_theme(self.theme)
-        self._rebuild_ui(index)
+        _apply_palette(self.theme)
+        new = {key: globals()[key] for key in THEMES["light"] if key != "CAL_FILLS"}
+        mapping = {old[key]: new[key] for key in old if old[key] != new[key]}
+        self._retint_ui(mapping)
+
+    _COLOUR_OPTIONS = (
+        "bg",
+        "fg",
+        "activebackground",
+        "activeforeground",
+        "disabledforeground",
+        "highlightbackground",
+        "highlightcolor",
+        "insertbackground",
+        "selectbackground",
+        "selectforeground",
+        "troughcolor",
+        "readonlybackground",
+    )
+
+    def _retint_ui(self, mapping: dict[str, str]) -> None:
+        """Recolour the live widget tree instead of rebuilding it."""
+        self.root.configure(bg=BG)
+        self._setup_style()
+        _set_title_bar(self.root, self.theme == "dark")
+
+        buttons: list[RoundButton] = []
+
+        def walk(widget: tk.Misc) -> None:
+            for child in widget.winfo_children():
+                if isinstance(child, RoundButton):
+                    buttons.append(child)
+                    continue
+                for option in self._COLOUR_OPTIONS:
+                    try:
+                        value = str(child.cget(option))
+                    except (tk.TclError, TypeError):
+                        continue
+                    replacement = mapping.get(value)
+                    if replacement is None:
+                        continue
+                    try:
+                        child.configure(**{option: replacement})
+                    except tk.TclError:
+                        pass
+                walk(child)
+
+        walk(self.root)
+        for button in buttons:
+            if button._fill and button._fill in mapping:
+                button._fill = mapping[button._fill]
+            if button._fg and button._fg in mapping:
+                button._fg = mapping[button._fg]
+            try:
+                tk.Canvas.configure(button, bg=str(button.master.cget("bg")))
+            except tk.TclError:
+                pass
+            width = button.winfo_width()
+            button._draw(width if width > 1 else None)
+
+        for tree in self.trees:
+            tree.tag_configure("odd", background=ROW_ODD)
+            tree.tag_configure("even", background=ROW_EVEN)
+            tree.tag_configure("done", foreground=MUTED)
+
+        self._small_placeholder = self._placeholder(thumbs.LIST_SIZE)
+        self._preview_placeholder = self._placeholder(self._preview_box)
+        self._thumb_cache.clear()
+        self._thumb_selected_cache.clear()
+        self._preview_cache.clear()
+        self._painted_selection = set()
+        self._repaint_visible_thumbs()
+        self._sync_selection_images()
+        self._update_preview()
+        self._paint_tabs()
+        self._update_selection_status()
+        self._update_action_states()
+        self.theme_button.configure(
+            text="Light theme" if self.theme == "dark" else "Dark theme"
+        )
+        self._schedule_visible_previews(250)
+
+    def _repaint_visible_thumbs(self) -> None:
+        for iid in self.tree.get_children():
+            try:
+                box = self.tree.bbox(iid)
+            except tk.TclError:
+                continue
+            if not box:
+                continue
+            record = self._record_for_iid(iid)
+            if record is None:
+                continue
+            try:
+                self.tree.item(iid, image=self._thumb_for(record))
+            except tk.TclError:
+                pass
 
     def _rebuild_ui(self, tab_index: int = 0) -> None:
         shell = getattr(self, "_shell", None)

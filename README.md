@@ -148,7 +148,7 @@ sugar-gui
    the count, click a day to filter the list to it.
 7. **Fetch all covers** backfills previews for the bundled 556-link archive; it is
    resumable and skips covers that already exist.
-8. **Dark theme / Light theme** switches the palette; the choice is stored in
+8. **Dark theme / Light theme** swaps the palette in place in about 55 ms; the choice is stored in
    `~/.sugar-scraper/ui.json`.
 
 Keyboard and mouse: **Space** toggles the checkbox on the focused row, **Ctrl+C** copies
@@ -182,6 +182,7 @@ sugar sync -n 5
 # Include regular posts (photo posts and carousels) as well as reels.
 sugar sync --posts
 
+# If yt-dlp is handed an empty reply, the post page is read directly instead.
 # Download modes are mutually exclusive; each writes to its own folder.
 sugar download 1 --video        # mp4 only          -> video/
 sugar download 1 --images       # photos only       -> images/

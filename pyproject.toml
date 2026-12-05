@@ -1,6 +1,6 @@
 [project]
 name = "sugarscraper"
-version = "0.2.9"
+version = "0.2.10"
 description = "Collect Instagram reel links for a profile in post-date order and download them with yt-dlp."
 requires-python = ">=3.10"
 dependencies = [

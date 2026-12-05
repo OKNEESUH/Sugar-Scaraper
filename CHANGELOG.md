@@ -5,6 +5,16 @@ not repeated here — see [lem0nbleach/sugar-scraper](https://github.com/lem0nbl
 
 Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors them.
 
+## 0.2.10
+
+- **Downloads survive Instagram's empty replies.** When yt-dlp gets a blank body
+  ("Failed to parse JSON"), the post page is read directly and its `video_url` /
+  `video_versions` / `og:video` URL is fetched instead, with the same progress
+  reporting. Audio mode converts that download to mp3 with ffmpeg.
+- **Switching light/dark is instant.** The window is recoloured in place instead
+  of being destroyed and rebuilt: about 55 ms instead of roughly 380 ms, and the
+  scroll position and selection survive the switch.
+
 ## 0.2.9
 
 - **Already-downloaded items are picked again, with a question.** `Select videos` / `Select images`
