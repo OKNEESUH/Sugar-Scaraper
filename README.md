@@ -23,7 +23,7 @@ For one handle:
 3. **Download** what you pick — `.mp4` video, `.mp3` audio, or every photo of a post
    (including every carousel slide) — into `downloads/<handle>/video|audio|images`.
 
-Default target: `https://www.instagram.com/angelina.zhq`. Type any other handle into the
+Default target: `angelina.zhq`. Type any other handle into the
 **ACCOUNT** field (or paste a profile URL) and press Enter or **Load**.
 
 | Light theme | Dark theme |
