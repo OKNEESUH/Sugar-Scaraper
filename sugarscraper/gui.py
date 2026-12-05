@@ -450,7 +450,7 @@ class App:
             background=CARD_BG,
             fieldbackground=CARD_BG,
             foreground=TEXT,
-            rowheight=30,
+            rowheight=70,
             borderwidth=0,
             relief="flat",
             bordercolor=CARD_BG,
