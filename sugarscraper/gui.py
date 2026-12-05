@@ -339,6 +339,7 @@ class App:
 
         self.font_family = self._pick_font(
             (
+                "Segoe UI Variable Text",
                 "Segoe UI Variable",
                 "Segoe UI",
                 "SF Pro Display",
@@ -350,6 +351,24 @@ class App:
         self.mono_family = self._pick_font(
             ("Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Courier New")
         )
+        self.font_display = self._pick_font(
+            (
+                "Segoe UI Variable Display",
+                "Segoe UI Semibold",
+                "Segoe UI",
+                "SF Pro Display",
+                "Helvetica Neue",
+                "Inter",
+                "DejaVu Sans",
+            )
+        )
+        self.f_brand = tkfont.Font(family=self.font_display, size=15, weight="bold")
+        self.f_h1 = tkfont.Font(family=self.font_display, size=13, weight="bold")
+        self.f_h2 = tkfont.Font(family=self.font_display, size=11, weight="bold")
+        self.f_body = tkfont.Font(family=self.font_family, size=10)
+        self.f_small = tkfont.Font(family=self.font_family, size=9)
+        self.f_caps = tkfont.Font(family=self.font_family, size=8, weight="bold")
+        self.f_mono = tkfont.Font(family=self.mono_family, size=9)
 
         self.theme = _apply_palette(_load_theme())
         self.root.configure(bg=BG)
@@ -383,7 +402,7 @@ class App:
         except tk.TclError:
             pass
 
-        style.configure(".", font=(self.font_family, 10), background=CARD_BG, foreground=TEXT)
+        style.configure(".", font=self.f_body, background=CARD_BG, foreground=TEXT)
         style.configure("TFrame", background=CARD_BG)
         style.configure("Page.TFrame", background=BG)
         style.configure("Card.TFrame", background=CARD_BG)
@@ -392,13 +411,13 @@ class App:
             background=CARD_BG,
             fieldbackground=CARD_BG,
             foreground=TEXT,
-            rowheight=88,
+            rowheight=92,
             borderwidth=0,
             relief="flat",
             bordercolor=CARD_BG,
             lightcolor=CARD_BG,
             darkcolor=CARD_BG,
-            font=(self.font_family, 10),
+            font=self.f_body,
         )
         style.map(
             "Bili.Treeview",
@@ -410,8 +429,8 @@ class App:
             background=CARD_BG,
             foreground=MUTED,
             relief="flat",
-            font=(self.font_family, 9, "bold"),
-            padding=(10, 10),
+            font=self.f_caps,
+            padding=(12, 12),
         )
         style.map("Bili.Treeview.Heading", background=[("active", CARD_ALT)])
         style.configure(
@@ -551,14 +570,13 @@ class App:
     def _separator(parent: tk.Misc) -> tk.Frame:
         return tk.Frame(parent, bg=BORDER, height=1)
 
-    @staticmethod
-    def _section(parent: tk.Misc, text: str) -> tk.Label:
+    def _section(self, parent: tk.Misc, text: str) -> tk.Label:
         label = tk.Label(
             parent,
-            text=text,
+            text="\u2009".join(str(text).upper()),
             bg=str(parent.cget("bg")),
             fg=MUTED,
-            font=("Segoe UI", 8, "bold"),
+            font=self.f_caps,
             anchor="w",
         )
         return label
@@ -615,15 +633,18 @@ class App:
             text="Sugar Scraper",
             bg=CARD_BG,
             fg=TEXT,
-            font=(self.font_family, 13, "bold"),
-        ).pack(side="left", padx=(10, 4))
-        tk.Label(
+            font=self.f_brand,
+        ).pack(side="left", padx=(10, 7))
+        self.version_label = tk.Label(
             inner,
             text=f"v{__version__}",
-            bg=CARD_BG,
-            fg=MUTED,
-            font=(self.font_family, 8),
-        ).pack(side="left", padx=(0, 22))
+            bg=CARD_ALT,
+            fg=SUBTLE,
+            font=self.f_caps,
+            padx=7,
+            pady=2,
+        )
+        self.version_label.pack(side="left", padx=(0, 24), pady=17)
 
         search = tk.Frame(inner, bg=CARD_ALT)
         search.pack(side="left", pady=14)
@@ -734,7 +755,7 @@ class App:
         self.sync_button.configure(padx=6, pady=7, font=(self.font_family, 9, "bold"))
         self.sync_button.grid(row=0, column=1, sticky="ew", padx=(3, 0))
 
-        self._separator(inner).pack(fill="x", pady=14)
+        self._separator(inner).pack(fill="x", pady=(13, 12))
 
         self._section(inner, "CAPTURE").pack(fill="x", pady=(0, 6))
         self.include_posts_var = tk.BooleanVar(value=False)
@@ -745,7 +766,7 @@ class App:
             text="\u2610",
             bg=CARD_BG,
             fg=MUTED,
-            font=(self.font_family, 11),
+            font=(self.font_family, 10),
         )
         self.include_posts_mark.pack(side="left", padx=(0, 6))
         self.include_posts_box = tk.Button(
@@ -924,7 +945,7 @@ class App:
             text="",
             bg=CARD_BG,
             fg=TEXT,
-            font=(self.font_family, 11, "bold"),
+            font=self.f_h2,
             anchor="w",
         )
         self.status_label.pack(side="left")
@@ -1131,7 +1152,7 @@ class App:
             text="No reference selected",
             bg=CARD_BG,
             fg=TEXT,
-            font=(self.font_family, 13, "bold"),
+            font=self.f_h1,
             justify="left",
             anchor="w",
             wraplength=250,
@@ -1254,7 +1275,7 @@ class App:
             pady=4,
             wrap="word",
             state="disabled",
-            font=(self.mono_family, 9),
+            font=self.f_mono,
         )
         self.log.pack(fill="x", padx=1, pady=(0, 6))
 

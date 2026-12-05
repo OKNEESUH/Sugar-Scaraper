@@ -27,7 +27,7 @@ defaults to `angelina.zhq`. The client enforces the same list via `SHARED_ACCOUN
 
 1. Create a **fine-grained GitHub PAT**: Settings → Developer settings → Personal
    access tokens → Fine-grained. Scope it to **only** this repo
-   (`lem0nbleach/sugar-scraper`) with **Contents: Read and write**. Set an expiry.
+   (`OKNEESUH/Sugar-Scaraper`) with **Contents: Read and write**. Set an expiry.
 2. Install and log in:
 
    ```sh

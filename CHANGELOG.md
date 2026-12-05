@@ -5,6 +5,17 @@ not repeated here — see [lem0nbleach/sugar-scraper](https://github.com/lem0nbl
 
 Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors them.
 
+## 0.2.7
+
+- **Typography.** Two optical faces (Segoe UI Variable *Display* for headings, *Text* for
+  body), one named scale (`f_brand` / `f_h1` / `f_h2` / `f_body` / `f_caps` / `f_mono`), the
+  brand at 15 pt, section labels tracked out, a chip for the version, a 92 px list row and
+  roomier table headings. Fallbacks cover macOS and Linux (`SF Pro Display`, `Inter`,
+  `DejaVu Sans`).
+- **Updates now come from this fork.** `sugarscraper/updater.py` points at
+  `OKNEESUH/Sugar-Scaraper`, and the debug helper, the worker's `GITHUB_REPO` and its README
+  follow. Press **Update** in the app and it reads this repository's latest release.
+
 ## 0.2.6
 
 - **Fixed: "Also collect posts" found nothing.** `sync` always stopped at the first
