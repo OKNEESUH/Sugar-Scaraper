@@ -5,6 +5,18 @@ not repeated here — see [lem0nbleach/sugar-scraper](https://github.com/lem0nbl
 
 Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors them.
 
+## 0.2.9
+
+- **Already-downloaded items are picked again, with a question.** `Select videos` / `Select images`
+  now select everything; pressing download reports how many of the picked items are in the
+  history and asks whether to fetch them again. No means nothing is written.
+- **Downloads no longer freeze the window.** Browsing, previews, the calendar, the history window
+  and `Open downloads` keep working while a download runs.
+- **A real progress bar in ACTIVITY.** It names the item being fetched and fills from the
+  per-item counter plus yt-dlp's byte counter; the log still shows one line per download.
+- **Updates only when you ask.** The launch-time check is gone: nothing touches GitHub until you
+  press *Check for updates*, and declining keeps the version you are on.
+
 ## 0.2.8
 
 - **Download history.** Every finished download is recorded in

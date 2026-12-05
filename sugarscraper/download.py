@@ -46,6 +46,7 @@ def download(
     cookiefile: Path | None = None,
     *,
     audio: bool = False,
+    progress: Callable[[float], None] | None = None,
 ) -> Path:
     try:
         import yt_dlp
@@ -83,6 +84,22 @@ def download(
     if cookiefile is not None and Path(cookiefile).exists():
         options["cookiefile"] = str(cookiefile)
 
+    if progress is not None:
+
+        def _hook(data: dict) -> None:
+            try:
+                if data.get("status") == "finished":
+                    progress(100.0)
+                    return
+                total = data.get("total_bytes") or data.get("total_bytes_estimate")
+                if total:
+                    done = data.get("downloaded_bytes") or 0
+                    progress(min(100.0, done * 100.0 / total))
+            except Exception:
+                pass
+
+        options["progress_hooks"] = [_hook]
+
     with yt_dlp.YoutubeDL(options) as ydl:
         try:
             info = ydl.extract_info(url, download=True)
@@ -107,6 +124,8 @@ def download_images(
     url: str,
     out_dir: Path,
     cookiefile: Path | None = None,
+    *,
+    progress: Callable[[float], None] | None = None,
 ) -> list[Path]:
     """Save every photo of a post (all carousel slides) and return the saved paths.
 
@@ -144,6 +163,8 @@ def download_images(
         tmp.write_bytes(data)
         tmp.replace(target)
         saved.append(target)
+        if progress is not None:
+            progress(100.0 * len(saved) / max(1, len(image_urls)))
 
     if not saved:
         raise DownloadFailed("Instagram returned only duplicate or empty images.")

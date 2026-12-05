@@ -109,7 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument(
         "--force",
         action="store_true",
-        help="Download even items that are already in the history",
+        help="Skip the \"already downloaded\" question and download anyway",
     )
     fetch.set_defaults(func=cmd_download)
 
@@ -399,21 +399,28 @@ def cmd_download(args: argparse.Namespace) -> None:
     if not getattr(args, "force", False):
         wanted = "images" if args.images else ("audio" if args.audio else "video")
         keep: list[str] = []
-        skipped = 0
+        repeat: list[str] = []
         for url in urls:
             code = downloader.shortcode_from_url(url) or ""
             mode = wanted
             if not args.images and not args.audio and "/p/" in url:
                 mode = "images"
             if code and history.has(account, code, mode):
-                skipped += 1
-                continue
-            keep.append(url)
-        if skipped:
-            print(
-                f"Skipping {skipped} item(s) already in the history. "
-                "Use --force to download them again."
-            )
+                repeat.append(url)
+            else:
+                keep.append(url)
+        if repeat:
+            print(f"{len(repeat)} of {len(urls)} item(s) are already in the history.")
+            answer = "n"
+            if sys.stdin.isatty():
+                try:
+                    answer = input("Download them again? [y/N] ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    answer = "n"
+            if answer in ("y", "yes"):
+                keep.extend(repeat)
+            else:
+                print("Keeping the downloaded copies; nothing was fetched again.")
         urls = keep
         if not urls:
             print("Everything in that selection is already downloaded.")

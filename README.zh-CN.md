@@ -192,9 +192,27 @@ JPEG 质量 72 与 64 —— 单张约 8–15 KB，556 条的归档约 5–8 MB�
 - `SUGARSCRAPER_NO_REMOTE=1` 关闭共享
 - 拉取与推送都是“尽力而为”：Worker 挂了，同步照常工作
 
+## 下载历史
+
+Sugar Scraper 会记住哪些内容已经下载过。记录写在 `~/.sugar-scraper/data/history.json`，下载完成时写入；
+来源是软件自己存的链接，不会去扫下载文件夹。
+
+- 已下载过的行，日期前会有 `✓`，并且整行变灰。
+- **Select videos** / **Select images** 仍然全选；点下载时会弹窗告诉你“其中 N 条以前下载过”，
+  选**继续下载**就重新下，选**取消**就什么都不动。
+- **History**（顶栏）打开历史列表：可以重新下载、打开文件或所在文件夹、从历史里删掉一条。
+- 下载在后台跑：窗口照常可用，**Open downloads** 随时能开；ACTIVITY 里有进度条，
+  显示当前第几条、百分比（`Downloading 3 / 12 · DgdAa94Rnv5 · 64%`）。
+- 命令行同样会问（`Download them again? [y/N]`），`--force` 跳过提问；`sugar history` 列出历史，
+  `--forget` / `--clear` 删除。
+
+![下载历史窗口](docs/history.png)
+
 ## 更新
 
-装好的 Windows 版启动时会查 GitHub Releases，有新版本可一键更新（静默运行安装包后重启）。
+装好的 Windows 版不会自己去查新版本：只有你点了 **Check for updates** 才会请求 GitHub。有新版本时会问“是否下载并安装”，
+选**不安装**就保持当前版本，按钮也变回 *Check for updates*，想更时再点。
+同意后会静默运行安装包并重启。
 从 v0.1.13 起，更新助手会等应用退出并校验新版本。`%USERPROFILE%\.sugar-scraper\` 与 `downloads\` 永远不动。
 
 便携版不自动更新：换掉文件夹，再跑一次 `install.bat`。

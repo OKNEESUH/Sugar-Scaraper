@@ -310,6 +310,7 @@ class App:
 
         self.queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.busy = False
+        self.busy_kind: str | None = None
         self.rows: list[dict[str, Any]] = []
         self.username = DEFAULT_USERNAME
         self.sort_desc = True
@@ -384,8 +385,6 @@ class App:
         self.refresh()
         self._start_preview_compaction()
         self.root.after(100, self._drain)
-        if self.installed:
-            self.root.after(1500, self._auto_check_updates)
 
     # ------------------------------------------------------------------ styling
 
@@ -434,6 +433,17 @@ class App:
             padding=(12, 12),
         )
         style.map("Bili.Treeview.Heading", background=[("active", CARD_ALT)])
+
+        style.configure(
+            "Download.Horizontal.TProgressbar",
+            troughcolor=CARD_ALT,
+            bordercolor=CARD_ALT,
+            background=ACCENT,
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            borderwidth=0,
+            thickness=6,
+        )
 
         style.configure(
             "History.Treeview",
@@ -1302,6 +1312,25 @@ class App:
         clear.configure(padx=8, pady=2, font=(self.font_family, 8))
         clear.pack(side="right")
 
+        self.progress_row = tk.Frame(card, bg=CARD_BG)
+        self.progress_label = tk.Label(
+            self.progress_row,
+            text="",
+            bg=CARD_BG,
+            fg=SUBTLE,
+            font=self.f_small,
+            anchor="w",
+        )
+        self.progress_label.pack(side="left")
+        self.progress = ttk.Progressbar(
+            self.progress_row,
+            style="Download.Horizontal.TProgressbar",
+            mode="determinate",
+            maximum=100,
+            length=240,
+        )
+        self.progress.pack(side="left", fill="x", expand=True, padx=(10, 0))
+
         self.log = tk.Text(
             card,
             height=4,
@@ -1579,7 +1608,6 @@ class App:
         self._update_action_states()
 
     def select_all(self, kind: str | None = None) -> None:
-        skipped = 0
         for iid in self._row_iids():
             record = self._record_for_iid(iid)
             if record is None:
@@ -1589,9 +1617,6 @@ class App:
             code = str(record.get("shortcode") or "")
             if not code:
                 continue
-            if self._downloaded(record):
-                skipped += 1
-                continue
             self.checked.add(code)
             tree = self._tree_for_iid(iid)
             if tree is None:
@@ -1600,11 +1625,6 @@ class App:
             if values:
                 values[0] = self._check_mark(code)
                 tree.item(iid, values=values)
-        if skipped:
-            what = "video" if kind == "reel" else "photo"
-            self.log_line(
-                f"Skipped {skipped} item(s) already in your download history ({what})."
-            )
         self._update_selection_status()
         self._update_action_states()
 
@@ -2250,7 +2270,7 @@ class App:
         return f"{label} ({len(self.checked)})" if self.checked else label
 
     def _update_action_states(self) -> None:
-        if self.busy:
+        if self.busy and self.busy_kind != "download":
             return
         selection = self.tree.selection()
         has_selection = bool(selection)
@@ -2289,7 +2309,9 @@ class App:
 
     def _prime_visible_previews(self) -> None:
         self._prime_after = None
-        if not self.auto_previews_enabled or self.busy or self._compacting:
+        if not self.auto_previews_enabled or self._compacting:
+            return
+        if self.busy and self.busy_kind != "download":
             return
         for record in self._visible_preview_records():
             self._queue_preview(record)
@@ -2325,7 +2347,9 @@ class App:
             self._queue_preview(record)
 
     def _queue_preview(self, record: dict[str, Any], *, force: bool = False) -> None:
-        if not self.auto_previews_enabled or self.busy or self._compacting:
+        if not self.auto_previews_enabled or self._compacting:
+            return
+        if self.busy and self.busy_kind != "download":
             return
         code = record.get("shortcode")
         if not isinstance(code, str) or not code:
@@ -2464,12 +2488,29 @@ class App:
     def post_done(self) -> None:
         self.queue.put(("done", None))
 
+    def post_progress(self, percent: float, text: str) -> None:
+        self.queue.put(("progress", (float(percent), text)))
+
+    def _show_progress(self, percent: float, text: str) -> None:
+        if not self.progress_row.winfo_manager():
+            self.progress_row.pack(fill="x", padx=14, pady=(0, 5), before=self.log)
+        self.progress.configure(value=max(0.0, min(100.0, percent)))
+        self.progress_label.configure(text=text)
+
+    def _hide_progress(self) -> None:
+        if self.progress_row.winfo_manager():
+            self.progress_row.pack_forget()
+        self.progress.configure(value=0)
+        self.progress_label.configure(text="")
+
     def _drain(self) -> None:
         try:
             while True:
                 kind, value = self.queue.get_nowait()
                 if kind == "log":
                     self.log_line(str(value))
+                elif kind == "progress":
+                    self._show_progress(*value)
                 elif kind == "refresh":
                     self.refresh()
                 elif kind == "update_checked":
@@ -2516,11 +2557,35 @@ class App:
             buttons.append(self.update_button)
         return buttons
 
+    def _browsing_buttons(self) -> list[tk.Button]:
+        """Buttons that only read local data, so a download does not block them."""
+        buttons = [
+            self.refresh_button,
+            self.sort_button,
+            self.select_videos_button,
+            self.select_images_button,
+            self.clear_selection_button,
+            self.calendar_button,
+            self.open_downloads_button,
+            self.copy_button,
+            self.preview_fetch_button,
+            self.open_button,
+        ]
+        if getattr(self, "history_button", None) is not None:
+            buttons.append(self.history_button)
+        return buttons
+
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
+        if not busy:
+            self.busy_kind = None
         state = "disabled" if busy else "normal"
         for button in self._buttons():
             button.configure(state=state)
+        if busy and self.busy_kind == "download":
+            # A download keeps running in the background, so browsing stays usable.
+            for button in self._browsing_buttons():
+                button.configure(state="normal")
         try:
             self.profile_entry.configure(state=state)
         except tk.TclError:
@@ -2529,9 +2594,10 @@ class App:
             self._update_action_states()
             self._schedule_visible_previews()
 
-    def _run(self, worker: Callable[[], None]) -> None:
+    def _run(self, worker: Callable[[], None], *, kind: str = "task") -> None:
         if self.busy:
             return
+        self.busy_kind = kind
         self._set_busy(True)
         thread = threading.Thread(target=self._wrap_worker, args=(worker,), daemon=True)
         thread.start()
@@ -2609,6 +2675,12 @@ class App:
             f"Version {release.version} is available.\n\nDownload and install it now?",
         ):
             self._start_update(release)
+        else:
+            if self.update_button is not None:
+                self.update_button.config(text="Check for updates")
+            self.log_line(
+                f"Keeping v{__version__}. Press 'Check for updates' whenever you want it."
+            )
 
     def _start_update(self, release: updater.Release) -> None:
         if self.busy:
@@ -2823,7 +2895,7 @@ class App:
         return missing
 
     def on_fetch_previews(self) -> None:
-        if self.busy:
+        if self.busy and self.busy_kind != "download":
             return
         missing = self._missing_previews()
         if not missing:
@@ -2940,6 +3012,37 @@ class App:
             if record
         ]
 
+    def _confirm_redownload(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        audio: bool = False,
+        images: bool = False,
+        both: bool = False,
+    ) -> bool:
+        previous = 0
+        for record in records:
+            is_post = str(record.get("kind") or "") == collect.KIND_POST
+            if images:
+                mode = "images"
+            elif audio:
+                mode = "audio"
+            else:
+                mode = "images" if is_post else "video"
+            code = str(record.get("shortcode") or "")
+            if code and history.has(self.username, code, mode):
+                previous += 1
+        if not previous:
+            return True
+        if not messagebox.askyesno(
+            "Already downloaded",
+            f"{previous} of the {len(records)} selected item(s) are already in your "
+            "download history.\n\nDownload them again?",
+        ):
+            self.log_line("Cancelled: nothing was downloaded.")
+            return False
+        return True
+
     def on_download(self) -> None:
         selected = self._download_targets()
         if not selected:
@@ -2948,9 +3051,12 @@ class App:
                 "Check one or more rows, or select rows with Ctrl/Shift.",
             )
             return
+        if not self._confirm_redownload(selected, both=True):
+            return
         account = self.username
         self._run(
-            lambda: self._download_records(selected, username=account, both=True)
+            lambda: self._download_records(selected, username=account, both=True),
+            kind="download",
         )
 
     def on_download_audio(self) -> None:
@@ -2961,9 +3067,12 @@ class App:
                 "Check one or more rows, or select rows with Ctrl/Shift.",
             )
             return
+        if not self._confirm_redownload(selected, audio=True):
+            return
         account = self.username
         self._run(
-            lambda: self._download_records(selected, username=account, audio=True)
+            lambda: self._download_records(selected, username=account, audio=True),
+            kind="download",
         )
 
     def on_download_images(self) -> None:
@@ -2974,9 +3083,12 @@ class App:
                 "Check one or more rows, or select rows with Ctrl/Shift.",
             )
             return
+        if not self._confirm_redownload(selected, images=True):
+            return
         account = self.username
         self._run(
-            lambda: self._download_records(selected, username=account, images=True)
+            lambda: self._download_records(selected, username=account, images=True),
+            kind="download",
         )
 
     def on_double_click(self, event: tk.Event) -> None:
@@ -2991,7 +3103,10 @@ class App:
         except (IndexError, ValueError):
             return
         account = self.username
-        self._run(lambda: self._download_records([record], username=account))
+        self._run(
+            lambda: self._download_records([record], username=account),
+            kind="download",
+        )
 
     def on_open_reel(self) -> None:
         selection = self.tree.selection()
@@ -3034,7 +3149,9 @@ class App:
             kind = "video"
         failures = 0
         saved_total = 0
-        for record in records:
+        total = max(1, len(records))
+        self.post_progress(0.0, f"Starting {len(records)} item(s)")
+        for index, record in enumerate(records):
             url = record.get("url")
             if not url:
                 continue
@@ -3058,17 +3175,39 @@ class App:
             target_dir.mkdir(parents=True, exist_ok=True)
             if video and is_post:
                 self.post_log("Photo post, so the photos are saved instead of a video.")
+            code = str(record.get("shortcode") or "")
             self.post_log(f"Downloading {'images' if wants_images else kind}: {url}")
+            self.post_progress(
+                (index / total) * 100.0,
+                f"Downloading {index + 1} / {total} \u00b7 {code or url}",
+            )
+
+            def _file_progress(percent: float, position: int = index) -> None:
+                value = ((position + max(0.0, min(100.0, percent)) / 100.0) / total) * 100.0
+                self.post_progress(
+                    value,
+                    f"Downloading {position + 1} / {total} \u00b7 {code or url}"
+                    f" \u00b7 {percent:.0f}%",
+                )
+
             saved_files: list[Path] = []
             try:
                 if wants_images:
-                    paths = downloader.download_images(str(url), target_dir, cookie)
+                    paths = downloader.download_images(
+                        str(url), target_dir, cookie, progress=_file_progress
+                    )
                     for path in paths:
                         self.post_log(f"  saved to {path}")
                     saved_files = [Path(str(path)) for path in paths]
                     saved_total += len(paths)
                 else:
-                    path = downloader.download(str(url), out_dir, cookie, audio=audio)
+                    path = downloader.download(
+                        str(url),
+                        out_dir,
+                        cookie,
+                        audio=audio,
+                        progress=_file_progress,
+                    )
                     self.post_log(f"  saved to {path}")
                     saved_files = [Path(str(path))]
                     saved_total += 1
@@ -3083,6 +3222,7 @@ class App:
                     mode="images" if wants_images else ("audio" if audio else "video"),
                 )
 
+        self.post_progress(100.0, f"Done: {saved_total} file(s) saved")
         self.queue.put(("refresh", None))
 
         if both:

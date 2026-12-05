@@ -167,7 +167,7 @@ The `sugar` command is a thin wrapper around `python -m sugarscraper`; both form
 | `sugar run [-n N] [--posts] [-o DIR]` | Same as `sync`, then download only the new links |
 | `sugar list [-u HANDLE] [-n N]` | Print the stored links |
 | `sugar history [-u HANDLE] [--forget SHORTCODE] [--clear]` | Show what has already been downloaded |
-| `sugar download [SELECTION] [--force]` | Download saved items (`--force` re-fetches ones already in the history) |
+| `sugar download [SELECTION] [--force]` | Download saved items (`--force` skips the “already downloaded” question) |
 
 `scrape`, `sync` and `run` share these options: `-u/--username`, `--browser`,
 `--headless`, `--max-scrolls` (default 600), `--posts`, `--debug`.
@@ -208,12 +208,16 @@ does not download the same reel twice. The record lives in
 from the app's own links, never by listing the downloads folder.
 
 - Rows that are already in the history show a `✓` in front of the date and are dimmed.
-- **Select videos** / **Select images** leave those rows unchecked; the activity log reports
-  how many were skipped.
+- **Select videos** / **Select images** still select everything. When you press the download
+  button, a dialog says how many of the picked items were saved before and asks whether to
+  fetch them again — **Yes** re-downloads them, **No** cancels and touches nothing.
 - **History** (top bar) opens the list: download again, open the file or its folder, or forget
   an entry.
-- The CLI does the same thing: `sugar download all` skips remembered items, and `--force`
-  downloads them anyway. `sugar history` prints the list, `--forget` / `--clear` prune it.
+- A download runs in the background: the window stays usable, **Open downloads** works while it
+  runs, and the ACTIVITY strip grows a progress bar that names the item being fetched
+  (`Downloading 3 / 12 · DgdAa94Rnv5 · 64%`).
+- The CLI asks the same question (`Download them again? [y/N]`); `--force` skips the question.
+  `sugar history` prints the list, `--forget` / `--clear` prune it.
 
 ![Download history window](docs/history.png)
 
@@ -283,10 +287,13 @@ are refused, so a small Cloudflare Worker holds the token — see
 
 ## Updating
 
-The installed Windows app checks GitHub Releases on launch and offers a one-click update:
-it downloads the installer, runs it silently, and reopens. From v0.1.13 on the helper waits
-for the app to exit and verifies the new version. User data in
-`%USERPROFILE%\.sugar-scraper\` and `downloads\` is never touched.
+The installed Windows app only talks to GitHub when you press **Check for updates**. Nothing is
+checked on launch and nothing installs by itself. If a newer release exists the dialog offers to
+download and install it; **No** keeps the version you have and the button returns to
+*Check for updates*, so you can update another day (or never). Accepting downloads the installer,
+runs it silently, and reopens the app. From v0.1.13 on the helper waits for the app to exit and
+verifies the new version. User data in `%USERPROFILE%\.sugar-scraper\` and `downloads\` is
+never touched.
 
 Releases are read from **this** repository — `sugarscraper/updater.py` names
 `OKNEESUH/Sugar-Scaraper` and expects an asset called `sugarScraper-Setup.exe` on the latest
