@@ -1,0 +1,68 @@
+name: Bug report
+description: Something broke — collection, download, the GUI or the installer.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please **never paste cookies, `cookies.txt`, or a screenshot
+        that shows a logged-in session**. Redact handles if you prefer.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The GUI title bar, or the output of `sugar --version`.
+      placeholder: "0.2.6"
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - GUI (Windows installer)
+        - GUI (portable zip / Linux)
+        - CLI
+        - Installer / setup
+        - Shared feed
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and Python
+      placeholder: "Windows 11 23H2, Python 3.12.8 / Ubuntu 24.04, Python 3.12"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: The command you ran, or the exact GUI path (which button, which tab, how many rows checked).
+      placeholder: |
+        1. Sync with "Also collect posts" ticked
+        2. Select images on the Posts tab
+        3. Download images
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The ACTIVITY pane, or `sugar … --debug`. Strip anything personal.
+      render: text
+  - type: checkboxes
+    id: confirms
+    attributes:
+      label: Checks
+      options:
+        - label: I removed cookies, tokens and personal handles from this report.
+          required: true
+        - label: This is not a security issue (those go through SECURITY.md).
+          required: true

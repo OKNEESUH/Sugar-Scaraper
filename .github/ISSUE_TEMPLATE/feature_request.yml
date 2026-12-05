@@ -1,0 +1,43 @@
+name: Feature request
+description: A behaviour you would like to see.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This project deliberately stays small. Requests that keep it a single-window,
+        local-first tool are much more likely to land than ones that add accounts, clouds or
+        scheduled scraping.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task, not the solution.
+      placeholder: "Archive only posts from the last 30 days, then download only their photos."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would that look like?
+      description: CLI flag, GUI control, or config key. Rough is fine.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Collection (scraping)
+        - Downloading (video / audio / images)
+        - GUI
+        - CLI
+        - Installer
+        - Documentation
+    validations:
+      required: true
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Constraints
+      options:
+        - label: This does not require bypassing a login wall, rate limit or private account.
+          required: true

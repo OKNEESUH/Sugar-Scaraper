@@ -1,0 +1,36 @@
+Sugar Scraper — a continuation of sugar-scraper
+================================================
+
+Original project
+----------------
+    sugar-scraper
+    https://github.com/lem0nbleach/sugar-scraper
+    Copyright (c) lem0nbleach
+
+The original project supplied the concept, the collector and response capture, the
+shortcode timestamp decoding, the Firefox session import, the archive format, the shared
+feed worker, the Inno Setup installer scaffolding, and the README this documentation is
+modelled on.
+
+This repository
+---------------
+Modifications were made on top of that code: collection of regular posts (`/p/`), photo
+and carousel download, explicit download formats (`--video`, `--audio`, `--images`,
+`--both`), Videos/Posts tabs, light and dark themes, a posting calendar, a rounder UI, and
+installer fixes (reuse an existing Python 3.12, mirror fallback when python.org is
+blocked).
+
+Maintainer of this fork: the repository owner. The original author is not affiliated with,
+nor has endorsed, these changes.
+
+License status
+--------------
+Neither this repository nor the upstream project ships a license file. Absent a license,
+all rights are reserved by the respective authors, and nothing here grants you rights to
+redistribute the upstream code.
+
+Forking and modifying this repository on GitHub is permitted by GitHub's Terms of Service.
+If you intend to publish builds or bundle the code elsewhere, ask the original author for
+permission first.
+
+If the upstream author later adds a license, that license governs the parts they wrote.

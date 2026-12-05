@@ -1,0 +1,351 @@
+"""Download a reel's video/audio with yt-dlp, or a post's photos from its page data."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlparse
+
+MAX_IMAGE_BYTES = 24 * 1024 * 1024
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0 Safari/537.36"
+)
+_SHORTCODE = re.compile(r"instagram\.com/(?:[^/?#]+/)?(?:p|reel|tv)/([A-Za-z0-9_-]+)")
+_CANDIDATE_BLOCK = re.compile(
+    r'"image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*\[(.*?)\]',
+    re.DOTALL,
+)
+_CANDIDATE = re.compile(
+    r'"width"\s*:\s*(\d+)\s*,\s*"height"\s*:\s*\d+\s*,\s*"url"\s*:\s*"([^"]+)"'
+)
+_DISPLAY_URL = re.compile(r'"display_url"\s*:\s*"([^"]+)"')
+_OG_IMAGE = re.compile(
+    r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+
+
+class DownloadFailed(RuntimeError):
+    pass
+
+
+def shortcode_from_url(url: str) -> str | None:
+    match = _SHORTCODE.search(url or "")
+    return match.group(1) if match else None
+
+
+def download(
+    url: str,
+    out_dir: Path,
+    cookiefile: Path | None = None,
+    *,
+    audio: bool = False,
+) -> Path:
+    try:
+        import yt_dlp
+    except ImportError as exc:
+        raise DownloadFailed("yt-dlp is not installed. Run: pip install yt-dlp") from exc
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    options: dict[str, object] = {
+        "outtmpl": {"default": str(out_dir / "%(id)s.%(ext)s")},
+        "noplaylist": True,
+        "restrictfilenames": True,
+        "overwrites": False,
+        "quiet": True,
+        "no_warnings": True,
+    }
+    if audio:
+        options["format"] = "bestaudio/best"
+        options["postprocessors"] = [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }
+        ]
+    else:
+        options["format"] = "mp4/bestvideo*+bestaudio/best"
+        options["merge_output_format"] = "mp4"
+    try:
+        import imageio_ffmpeg
+
+        options["ffmpeg_location"] = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        pass
+
+    if cookiefile is not None and Path(cookiefile).exists():
+        options["cookiefile"] = str(cookiefile)
+
+    with yt_dlp.YoutubeDL(options) as ydl:
+        try:
+            info = ydl.extract_info(url, download=True)
+        except yt_dlp.utils.DownloadError as exc:
+            raise DownloadFailed(str(exc)) from exc
+
+        if not info:
+            raise DownloadFailed("yt-dlp returned no metadata for this URL.")
+
+        if audio:
+            target = out_dir / f"{info.get('id')}.mp3"
+            if target.exists():
+                return target
+
+        requested = info.get("requested_downloads") or []
+        if requested and requested[0].get("filepath"):
+            return Path(requested[0]["filepath"])
+        return Path(ydl.prepare_filename(info))
+
+
+def download_images(
+    url: str,
+    out_dir: Path,
+    cookiefile: Path | None = None,
+) -> list[Path]:
+    """Save every photo of a post (all carousel slides) and return the saved paths.
+
+    yt-dlp knows how to unpack carousel posts while it has a session; when Instagram
+    hides the photos from it (image-only posts have no video formats), the same URLs
+    are read from the post page's embedded JSON instead.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shortcode = shortcode_from_url(url) or "post"
+    cookie_header = _cookie_header(cookiefile)
+
+    image_urls = _unique(_collect_image_urls(url, cookiefile, cookie_header))
+    if not image_urls:
+        raise DownloadFailed(
+            "No photos found in this post. Private posts need a fresh `sugar login`."
+        )
+
+    saved: list[Path] = []
+    seen: set[str] = set()
+    for image_url in image_urls:
+        data, content_type = _fetch_image(image_url, cookie_header)
+        digest = hashlib.sha1(data).hexdigest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        suffix = _image_suffix(image_url, content_type)
+        name = (
+            f"{shortcode}{suffix}"
+            if len(image_urls) == 1
+            else f"{shortcode}_{len(saved) + 1:02d}{suffix}"
+        )
+        target = out_dir / name
+        tmp = target.with_name(target.name + ".part")
+        tmp.write_bytes(data)
+        tmp.replace(target)
+        saved.append(target)
+
+    if not saved:
+        raise DownloadFailed("Instagram returned only duplicate or empty images.")
+    return saved
+
+
+def _collect_image_urls(
+    url: str,
+    cookiefile: Path | None,
+    cookie_header: str | None,
+) -> list[str]:
+    problems: list[str] = []
+    for collector in (_images_from_ytdlp, _images_from_page):
+        try:
+            found = collector(url, cookiefile, cookie_header)
+        except DownloadFailed as exc:
+            problems.append(str(exc))
+            continue
+        if found:
+            return found
+    detail = f" ({problems[-1]})" if problems else ""
+    raise DownloadFailed(f"Instagram did not return any photo for this post{detail}")
+
+
+def _images_from_ytdlp(
+    url: str,
+    cookiefile: Path | None,
+    _cookie_header: str | None,
+) -> list[str]:
+    try:
+        import yt_dlp
+    except ImportError as exc:
+        raise DownloadFailed("yt-dlp is not installed. Run: pip install yt-dlp") from exc
+
+    options: dict[str, object] = {
+        "skip_download": True,
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": 20,
+    }
+    if cookiefile is not None and Path(cookiefile).exists():
+        options["cookiefile"] = str(cookiefile)
+
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=False, process=False)
+    except Exception as exc:
+        raise DownloadFailed(f"yt-dlp could not read this post: {exc}") from exc
+    return _images_from_info(info)
+
+
+def _images_from_info(info: object) -> list[str]:
+    if not isinstance(info, dict):
+        return []
+    entries = info.get("entries") or [info]
+    urls: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        thumbnails = [item for item in entry.get("thumbnails") or [] if isinstance(item, dict)]
+        best = max(
+            thumbnails,
+            key=lambda item: (item.get("width") or 0) * (item.get("height") or 0),
+            default=None,
+        )
+        candidate = best.get("url") if best else entry.get("thumbnail")
+        if _is_photo_url(candidate):
+            urls.append(str(candidate))
+    return urls
+
+
+def _images_from_page(
+    url: str,
+    _cookiefile: Path | None,
+    cookie_header: str | None,
+) -> list[str]:
+    page = _fetch_page(url, cookie_header)
+    urls = _scan_page_images(page)
+    if not urls:
+        raise DownloadFailed("The post page did not include any photo.")
+    return urls
+
+
+def _scan_page_images(page: str) -> list[str]:
+    if not page:
+        return []
+    # Instagram escapes slashes inside its embedded JSON.
+    page = page.replace("\\/", "/").replace("\\u0026", "&")
+
+    urls: list[str] = []
+    for block in _CANDIDATE_BLOCK.finditer(page):
+        candidates = [
+            (int(width), image_url)
+            for width, image_url in _CANDIDATE.findall(block.group(1))
+            if _is_photo_url(image_url)
+        ]
+        if candidates:
+            urls.append(max(candidates, key=lambda pair: pair[0])[1])
+    if urls:
+        return urls
+
+    urls = [item for item in _DISPLAY_URL.findall(page) if _is_photo_url(item)]
+    if urls:
+        return urls
+
+    og_image = _OG_IMAGE.search(page)
+    if og_image and _is_photo_url(og_image.group(1)):
+        return [og_image.group(1)]
+    return []
+
+
+def _is_photo_url(url: object) -> bool:
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return False
+    path = urlparse(url).path.lower()
+    if "/t51.2885-19/" in path:  # profile pictures
+        return False
+    return path.endswith(tuple(IMAGE_SUFFIXES))
+
+
+def _unique(urls: list[str]) -> list[str]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for url in urls:
+        key = urlparse(url).path.rsplit("/", 1)[-1]
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(url)
+    return ordered
+
+
+def _fetch_page(url: str, cookie_header: str | None) -> str:
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://www.instagram.com/",
+    }
+    if cookie_header:
+        headers["Cookie"] = cookie_header
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.read(MAX_IMAGE_BYTES * 4).decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError) as exc:
+        raise DownloadFailed(f"Could not open {url}: {exc}") from exc
+
+
+def _fetch_image(url: str, cookie_header: str | None) -> tuple[bytes, str]:
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        "Referer": "https://www.instagram.com/",
+    }
+    if cookie_header:
+        headers["Cookie"] = cookie_header
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = response.read(MAX_IMAGE_BYTES + 1)
+            content_type = response.headers.get("Content-Type", "")
+    except (urllib.error.URLError, OSError) as exc:
+        raise DownloadFailed(f"Could not download {url}: {exc}") from exc
+    if not data:
+        raise DownloadFailed("Instagram returned an empty image.")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise DownloadFailed("Instagram returned an unexpectedly large image.")
+    return data, content_type
+
+
+def _image_suffix(url: str, content_type: str) -> str:
+    kind = (content_type or "").split(";")[0].strip().lower()
+    known = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+    if kind in known:
+        return known[kind]
+    suffix = Path(urlparse(url).path).suffix.lower()
+    if suffix in IMAGE_SUFFIXES:
+        return ".jpg" if suffix == ".jpeg" else suffix
+    return ".jpg"
+
+
+def _cookie_header(cookiefile: Path | None) -> str | None:
+    """Turn the exported Netscape cookie jar into a Cookie request header."""
+    if cookiefile is None:
+        return None
+    path = Path(cookiefile)
+    if not path.exists():
+        return None
+    parts: list[str] = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) < 7:
+            continue
+        domain, _, _, _, _, name, value = fields[:7]
+        if "instagram.com" not in domain or not name:
+            continue
+        parts.append(f"{name}={value}")
+    return "; ".join(parts) or None

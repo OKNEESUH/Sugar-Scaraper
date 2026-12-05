@@ -1,0 +1,90 @@
+# Changelog
+
+All notable changes to this fork. The upstream project's own history (0.1.0 – 0.1.22) is
+not repeated here — see [lem0nbleach/sugar-scraper](https://github.com/lem0nbleach/sugar-scraper).
+
+Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors them.
+
+## 0.2.6
+
+- **Fixed: "Also collect posts" found nothing.** `sync` always stopped at the first
+  already-stored reel, and the Posts timeline interleaves new posts behind those reels, so
+  the scan quit after one screen. With posts enabled the scan now keeps scrolling and
+  filters known reels out of the result instead; the CLI follows the same rule
+  (`scrape_and_save(only_new=...)`).
+- The `☐ Also collect posts` mark is clickable, not just the label.
+
+## 0.2.5
+
+- **Select videos** and **Select images** replace the single "select all": each marks only
+  its own kind and jumps to the matching tab, and each replaces the previous pick.
+  **Clear selection** empties both.
+
+## 0.2.4
+
+- Rounded UI: `RoundButton` (Canvas-drawn, hover/disabled states, pill radius), rounded
+  thumbnails and preview via a Pillow mask, softer cards.
+- Layout fixes: the account `Load` button no longer clips the handle; the tools row was
+  reduced to two buttons and **Updates** moved to the top bar.
+
+## 0.2.3
+
+- The sidebar download-mode switch is gone. The tab you are on decides the format:
+  Videos → `Download video`, Posts → `Download images`, mixed → `Download video + images`.
+  Audio stays available from the context menu and `--audio`.
+
+## 0.2.2
+
+- Buttons rearranged: the account box moved into the sidebar **ACCOUNT** section
+  (`Load`, `Log in`, `Sync`), the top bar keeps only Refresh and the theme switch, and the
+  preview card ends in three equal small buttons (**Fetch cover**, **Copy link**, **Open**).
+
+## 0.2.1
+
+- **Light / dark theme switch** in the top bar, persisted in `~/.sugar-scraper/ui.json`.
+- The main button follows the selection: picking only photo posts shows
+  `Download images` even while the format switch says Video.
+
+## 0.2.0
+
+- First public release of the fork's redesign: Bilibili-like light layout, top bar with
+  brand/search, sidebar sections (CAPTURE / SELECT / tools), pill tabs over the list,
+  cleaner Treeview, empty states.
+
+## 0.1.29
+
+- Reels and Posts became **two tabs** instead of two sections in one table, with a shared
+  selection and independent scroll positions.
+
+## 0.1.28
+
+- A post always saves its photos, even when Video is requested: an image post has no video
+  formats, so routing it to yt-dlp only produced `There is no video in this post`.
+
+## 0.1.27
+
+- The list is grouped into Videos and Posts sections (superseded by tabs in 0.1.29).
+
+## 0.1.26
+
+- A single **Download only** radio group (Video / Images / Audio) replaced three stacked
+  buttons, and the primary button's label follows the choice.
+
+## 0.1.25
+
+- New `--video` flag: "video only", mutually exclusive with `--images` and `--audio`.
+- Installer fixes: reuse an existing Python 3.12 instead of letting the bootstrapper exit 0
+  without installing, and fall back to `registry.npmmirror.com` when python.org is
+  unreachable.
+
+## 0.1.24
+
+- New `--posts` collection: regular posts (`/p/`) and carousels, not only `/reel/` links.
+  Reels are labelled `product_type: "clips"`; the rest are `feed` / `carousel_container`.
+- The GUI gained **Also collect posts**; `kind` ("reel" / "post") is stored in the archive.
+
+## 0.1.23
+
+- New `--images` download: every photo of a post, every carousel slide, saved into
+  `images/`. Reads `image_versions2` candidates from the post page, with yt-dlp metadata
+  and `og:image` fallbacks.

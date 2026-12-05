@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/OWNER/sugar-scraper/security/advisories/new
+    about: Please report session leaks or unsafe file writes privately, not as a public issue.
+  - name: Upstream project
+    url: https://github.com/lem0nbleach/sugar-scraper
+    about: The original project this repository continues. Bugs that also exist there are worth reporting upstream too.
