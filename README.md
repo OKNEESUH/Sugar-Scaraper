@@ -222,6 +222,11 @@ from the app's own links, never by listing the downloads folder.
 
 ![Download history window](docs/history.png)
 
+**Quality is the maximum the post offers.** Video is fetched as the largest
+separate video+audio pair (1080p DASH where the reel has it) and muxed to mp4 with
+the bundled ffmpeg; photos use the widest `image_versions2` candidate (3024×4032 on
+a typical post); audio is the best stream transcoded to 192 kbps mp3.
+
 ## How the ordering works
 
 The collector opens the profile in a logged-in browser, scrolls until the grid stops

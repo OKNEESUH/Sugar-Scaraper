@@ -14,6 +14,13 @@ from urllib.parse import urlparse
 
 MAX_IMAGE_BYTES = 24 * 1024 * 1024
 MAX_VIDEO_BYTES = 512 * 1024 * 1024
+
+#: Highest quality first: the separate video and audio streams, then the merged
+#: ``bestvideo`` (which still prefers the largest frame), then the plain best
+#: progressive file.  ``"mp4"`` alone would grab a pre-merged 720p HLS stream
+#: even when a 1080p DASH variant exists, which is what this used to do.
+VIDEO_FORMAT = "bestvideo+bestaudio/bestvideo*+bestaudio/best"
+AUDIO_FORMAT = "bestaudio/best"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -227,7 +234,7 @@ def _media_nodes(node: object) -> list[dict[str, object]]:
 
 def _best_video(nodes: list[dict[str, object]]) -> str | None:
     best_url: str | None = None
-    best_area = -1
+    best_score = (-1, -1.0)
     for node in nodes:
         for version in node.get("video_versions") or []:
             if not isinstance(version, dict):
@@ -236,8 +243,10 @@ def _best_video(nodes: list[dict[str, object]]) -> str | None:
             if not isinstance(candidate, str) or not candidate.startswith("http"):
                 continue
             area = int(version.get("width") or 0) * int(version.get("height") or 1)
-            if area > best_area:
-                best_area = area
+            bitrate = float(version.get("bitrate") or 0.0)
+            score = (area, bitrate)
+            if score > best_score:
+                best_score = score
                 best_url = candidate
     return best_url
 
@@ -376,7 +385,7 @@ def _download_with_ytdlp(
         "logger": _QuietLogger(),
     }
     if audio:
-        options["format"] = "bestaudio/best"
+        options["format"] = AUDIO_FORMAT
         options["postprocessors"] = [
             {
                 "key": "FFmpegExtractAudio",
@@ -385,7 +394,7 @@ def _download_with_ytdlp(
             }
         ]
     else:
-        options["format"] = "mp4/bestvideo*+bestaudio/best"
+        options["format"] = VIDEO_FORMAT
         options["merge_output_format"] = "mp4"
     try:
         import imageio_ffmpeg

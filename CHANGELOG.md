@@ -5,6 +5,15 @@ not repeated here — see [lem0nbleach/sugar-scraper](https://github.com/lem0nbl
 
 Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors them.
 
+## 0.2.13
+
+- Video now comes from the largest separate video+audio pair Instagram serves
+  (1080p DASH where the reel has it) instead of the pre-merged 720p HLS file;
+  the pair is muxed to mp4 with the bundled ffmpeg. On the same reel this took
+  the file from 3.86 MB of 720p to 5.63 MB of 1080p.
+- The rendered-page fallback picks a video by frame area and then by bitrate, so
+  two variants of the same size no longer resolve by document order.
+
 ## 0.2.12
 
 - Photos are saved from the **widest** candidate the post advertises, so a carousel slide
