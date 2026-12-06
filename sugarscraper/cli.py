@@ -83,6 +83,11 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("-o", "--output", default=None, help="Output directory")
     modes = fetch.add_mutually_exclusive_group()
     modes.add_argument(
+        "--video",
+        action="store_true",
+        help="Download only video (mp4) into the account's video folder; photo posts keep their photos",
+    )
+    modes.add_argument(
         "--audio",
         action="store_true",
         help="Download only the audio (mp3) into the account's audio folder",
@@ -91,6 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--images",
         action="store_true",
         help="Download only the photos (every carousel slide) into the account's images folder",
+    )
+    modes.add_argument(
+        "--both",
+        action="store_true",
+        help="Download both: the video of each reel and the photos of each post, in one run",
     )
     fetch.set_defaults(func=cmd_download)
 
@@ -338,6 +348,8 @@ def cmd_download(args: argparse.Namespace) -> None:
         account=username or "unfiled",
         audio=args.audio,
         images=args.images,
+        video=args.video,
+        both=args.both,
     )
     if failures:
         print(
@@ -347,8 +359,14 @@ def cmd_download(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
-def wants_images(url: str, *, images: bool, audio: bool) -> bool:
-    """Photos for a /p/ post, video for a reel, unless a flag says otherwise."""
+def wants_images(url: str, *, images: bool, audio: bool, video: bool = False) -> bool:
+    """True -> photos, False -> video or audio.
+
+    ``--images`` always asks for photos and ``--audio`` always for audio. With
+    ``--video``, ``--both`` or no flag at all the post decides: a reel is a
+    video, and a /p/ post only has photos, so its photos are saved instead of
+    failing on a missing video format.
+    """
     if images:
         return True
     if audio:
@@ -356,8 +374,16 @@ def wants_images(url: str, *, images: bool, audio: bool) -> bool:
     return "/p/" in url
 
 
-def target_dir(url: str, out_dir: Path | None, account: str, *, images: bool, audio: bool) -> tuple[Path, str]:
-    kind = "images" if wants_images(url, images=images, audio=audio) else ("audio" if audio else "video")
+def target_dir(
+    url: str,
+    out_dir: Path | None,
+    account: str,
+    *,
+    images: bool,
+    audio: bool,
+    video: bool = False,
+) -> tuple[Path, str]:
+    kind = "images" if wants_images(url, images=images, audio=audio, video=video) else ("audio" if audio else "video")
     if out_dir is not None:
         directory = Path(out_dir)
     else:
@@ -377,11 +403,13 @@ def download_many(
     account: str = "unfiled",
     audio: bool = False,
     images: bool = False,
+    video: bool = False,
+    both: bool = False,
 ) -> int:
     failures = 0
     for url in urls:
         directory, kind = target_dir(
-            url, out_dir, account, images=images, audio=audio
+            url, out_dir, account, images=images, audio=audio, video=video or both
         )
         print(f"\nDownloading {url}")
         try:
