@@ -65,7 +65,7 @@ Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors t
   roomier table headings. Fallbacks cover macOS and Linux (`SF Pro Display`, `Inter`,
   `DejaVu Sans`).
 - **Updates now come from this fork.** `sugarscraper/updater.py` points at
-  `OKNEESUH/Sugar-Scaraper`, and the debug helper, the worker's `GITHUB_REPO` and its README
+  `OKNEESUH/Sugar-scraper`, and the debug helper, the worker's `GITHUB_REPO` and its README
   follow. Press **Update** in the app and it reads this repository's latest release.
 
 ## 0.2.6

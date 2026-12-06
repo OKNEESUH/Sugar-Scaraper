@@ -7,7 +7,7 @@ if exist "%PS1%" goto run
 
 set "PS1=%TEMP%\sugarScraper-debug-update.ps1"
 echo Downloading diagnostics script...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OKNEESUH/Sugar-Scaraper/main/tools/debug-update.ps1' -OutFile '%PS1%'; exit 0 } catch { Write-Host $_.Exception.Message; exit 1 }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OKNEESUH/Sugar-scraper/main/tools/debug-update.ps1' -OutFile '%PS1%'; exit 0 } catch { Write-Host $_.Exception.Message; exit 1 }"
 if errorlevel 1 goto downloadfail
 
 :run

@@ -9,8 +9,8 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4B5563)](#install)
-[![License](https://img.shields.io/badge/license-see%20NOTICE-9CA3AF)](NOTICE)
-[![Changelog](https://img.shields.io/badge/changelog-0.2.6-FB7299)](CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-FB7299)](LICENSE)
+[![Changelog](https://img.shields.io/badge/changelog-0.2.12-FB7299)](CHANGELOG.md)
 
 A small, local machine for one Instagram profile's media: it walks the profile, remembers
 what it saw, and leaves the files where you can find them.
@@ -23,7 +23,7 @@ For one handle:
 3. **Download** what you pick — `.mp4` video, `.mp3` audio, or every photo of a post
    (including every carousel slide) — into `downloads/<handle>/video|audio|images`.
 
-Default target: `https://www.instagram.com/angelina.zhq`. Type any other handle into the
+Default target: `angelina.zhq`. Type any other handle into the
 **ACCOUNT** field (or paste a profile URL) and press Enter or **Load**.
 
 | Light theme | Dark theme |
@@ -297,7 +297,7 @@ verifies the new version. User data in `%USERPROFILE%\.sugar-scraper\` and `down
 never touched.
 
 Releases are read from **this** repository — `sugarscraper/updater.py` names
-`OKNEESUH/Sugar-Scaraper` and expects an asset called `sugarScraper-Setup.exe` on the latest
+`OKNEESUH/Sugar-scraper` and expects an asset called `sugarScraper-Setup.exe` on the latest
 release. To publish one: tag `vX.Y.Z`, then attach the built `sugarScraper-Setup.exe`.
 
 Portable copies do not auto-update: replace the folder, then run `install.bat` again.
@@ -348,6 +348,7 @@ sugar-scraper/
 │   ├── download.py     # yt-dlp video/audio wrapper + image downloader
 │   ├── thumbs.py       # cover-only fetch + JPEG compression
 │   ├── store.py        # JSON / CSV / TXT output + bundled seed fallback
+│   ├── history.py      # what was already downloaded, per account
 │   ├── remote.py       # shared feed pull/publish + sanitizing
 │   ├── updater.py      # GitHub release check + silent installer handoff
 │   ├── gui.py          # Tkinter desktop UI (light/dark, tabs, calendar)
@@ -356,9 +357,14 @@ sugar-scraper/
 ├── installer/          # Inno Setup wizard + hidden Python/PyPI/browser setup
 ├── tools/              # Windows update diagnostics
 ├── docs/               # screenshots used by this README
+├── tests/              # offline unit tests (unittest, no network)
+├── .github/            # CI matrix, installer workflow, issue templates
 ├── browser-snippet.js  # no-install console version
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
+├── CODE_OF_CONDUCT.md
+├── .editorconfig
+├── LICENSE             # MIT, for the changes in this fork
 ├── NOTICE
 ├── SECURITY.md
 └── README.zh-CN.md     # 中文说明
@@ -375,14 +381,15 @@ If you use this project, please credit the original author too — see [NOTICE](
 
 ## License
 
-This repository ships **no license file**. The upstream project ships none either, which
-means all rights are reserved by their respective authors; nothing in this repository
-grants you rights to redistribute the upstream code. Forking and modifying on GitHub is
-fine under GitHub's Terms of Service, but if you intend to publish builds or bundle the
-code, ask the original author first.
+Everything added in this fork is **MIT licensed** — see [LICENSE](LICENSE). That covers the
+post collector, the photo downloader, the tabbed UI, the themes, the calendar, the download
+history, the installer fixes and this documentation.
 
-If the upstream author later adds a license, that license governs the parts they wrote.
+The original project (`lem0nbleach/sugar-scraper`) ships **no license file**, which means
+those parts remain all rights reserved by their author; nothing here grants you rights to
+redistribute the upstream code on its own. [NOTICE](NOTICE) spells out the split. If the
+upstream author later adds a license, their license governs the parts they wrote.
 
 ---
 
-[中文说明](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[中文说明](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md)

@@ -3,6 +3,9 @@
 Thanks for looking. This is a small, single-purpose tool; the most useful contributions are
 bug reports with a log and small, focused patches.
 
+By taking part — issues, discussions, pull requests — you agree to the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Before you start
 
 - **Credit stays with upstream.** This project is a continuation of
