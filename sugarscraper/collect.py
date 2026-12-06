@@ -139,6 +139,18 @@ def kind_from_meta(meta: dict[str, Any] | None) -> str | None:
     return None
 
 
+def plan_sweep(username: str, *, include_posts: bool, stop_on_known: bool) -> tuple[bool, bool]:
+    """Decide how a sweep should scroll.
+
+    Stop-on-known stays the default. The first ``--posts`` sweep for an account is
+    unbounded once, because photo posts older than the newest known reel would
+    otherwise be hidden behind it; a marker file records that the backfill ran.
+    """
+    backfill = include_posts and not posts_backfilled(username)
+    stop = (stop_on_known or include_posts) and not backfill
+    return stop, backfill
+
+
 def collect_reels(
     ctx: BrowserContext,
     username: str,

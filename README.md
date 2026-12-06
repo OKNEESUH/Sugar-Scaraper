@@ -112,6 +112,7 @@ Audio is still one right-click away (*Download audio*), or `--audio` on the CLI.
 - Reels are `/reel/<code>/`, product type `clips`, one video.
 - Photo posts are `/p/<code>/`, either one photo or a carousel (2–20 slides, `carousel_media[]`).
 - Mixed carousels exist; `--images` takes the photos, `--video` takes the clip only.
+- The **first** sweep with *Also collect posts* walks the whole grid once (so older photo posts behind known reels are found); after that, Sync stops as soon as it reaches links it already has.
 
 ### History
 

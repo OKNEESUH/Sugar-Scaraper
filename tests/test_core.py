@@ -141,6 +141,39 @@ class Archive(unittest.TestCase):
         self.assertEqual(store.load("someone")["count"], 2)
 
 
+class SweepPolicy(unittest.TestCase):
+    """The posts sweep rule from the upstream architecture, in one place."""
+
+    def test_reels_only_stops_at_known(self) -> None:
+        stop, backfill = collect.plan_sweep(
+            "someone", include_posts=False, stop_on_known=True
+        )
+        self.assertTrue(stop)
+        self.assertFalse(backfill)
+
+    def test_first_posts_sweep_backfills_once(self) -> None:
+        stop, backfill = collect.plan_sweep(
+            "someone", include_posts=True, stop_on_known=True
+        )
+        self.assertFalse(stop)
+        self.assertTrue(backfill)
+
+        collect.mark_posts_backfilled("someone")
+        stop, backfill = collect.plan_sweep(
+            "someone", include_posts=True, stop_on_known=True
+        )
+        self.assertTrue(stop)
+        self.assertFalse(backfill)
+
+    def test_posts_keeps_stopping_after_the_backfill(self) -> None:
+        collect.mark_posts_backfilled("someone")
+        stop, backfill = collect.plan_sweep(
+            "someone", include_posts=True, stop_on_known=False
+        )
+        self.assertTrue(stop)
+        self.assertFalse(backfill)
+
+
 class CommandLine(unittest.TestCase):
     def test_download_formats(self) -> None:
         parser = cli.build_parser()
@@ -160,6 +193,13 @@ class CommandLine(unittest.TestCase):
 
     def test_default_account(self) -> None:
         self.assertEqual(cli.DEFAULT_USERNAME, "angelina.zhq")
+
+    def test_download_modes_are_exclusive(self) -> None:
+        parser = cli.build_parser()
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["download", "1", "--video", "--images"])
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["download", "1", "--audio", "--both"])
 
 
 class Sharing(unittest.TestCase):

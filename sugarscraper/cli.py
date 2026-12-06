@@ -86,22 +86,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fetch.add_argument("-u", "--username", default=None, help="Account to use (default: last used)")
     fetch.add_argument("-o", "--output", default=None, help="Output directory")
-    fetch.add_argument(
-        "--audio",
-        action="store_true",
-        help="Download only the audio (mp3) into the account's audio folder",
-    )
-    fetch.add_argument(
-        "--images",
-        action="store_true",
-        help="Download only photos (every carousel slide) into the account's images folder",
-    )
-    fetch.add_argument(
+    modes = fetch.add_mutually_exclusive_group()
+    modes.add_argument(
         "--video",
         action="store_true",
         help="Download only the video (mp4) into the account's video folder",
     )
-    fetch.add_argument(
+    modes.add_argument(
+        "--audio",
+        action="store_true",
+        help="Download only the audio (mp3) into the account's audio folder",
+    )
+    modes.add_argument(
+        "--images",
+        action="store_true",
+        help="Download only photos (every carousel slide) into the account's images folder",
+    )
+    modes.add_argument(
         "--both",
         action="store_true",
         help="Download both: the video of each reel and the photos of each post, in one run",
@@ -152,7 +153,7 @@ def cmd_sync(args: argparse.Namespace) -> None:
     scrape_and_save(
         args,
         limit=args.count,
-        stop_on_known=not getattr(args, "posts", False),
+        stop_on_known=True,
         include_posts=getattr(args, "posts", False),
     )
 
@@ -164,7 +165,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     reels = scrape_and_save(
         args,
         limit=args.count,
-        stop_on_known=not getattr(args, "posts", False),
+        stop_on_known=True,
         include_posts=getattr(args, "posts", False),
     )
     pulled_urls = list(getattr(args, "pulled_urls", None) or [])
@@ -244,8 +245,9 @@ def scrape_and_save(
         if pulled_urls:
             payload = store.load(args.username)
     setattr(args, "pulled_urls", pulled_urls)
-    backfill = include_posts and not collect.posts_backfilled(args.username)
-    effective_stop = (stop_on_known or include_posts) and not backfill
+    effective_stop, backfill = collect.plan_sweep(
+        args.username, include_posts=include_posts, stop_on_known=stop_on_known
+    )
     known = store.shortcodes(payload) if (only_new or effective_stop) else set()
     label = "new" if effective_stop else "all"
     with browser.browser_context(
@@ -277,10 +279,10 @@ def scrape_and_save(
             include_posts=include_posts,
             debug=args.debug,
         )
-        if only_new and known and not stop_on_known:
+        if only_new and known and not effective_stop:
             reels = [reel for reel in reels if reel.shortcode not in known]
 
-    if include_posts and reels:
+    if backfill and reels:
         collect.mark_posts_backfilled(args.username)
 
     if not reels:
@@ -363,18 +365,6 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 
 def cmd_download(args: argparse.Namespace) -> None:
-    modes = [
-        flag
-        for flag, enabled in (
-            ("--video", args.video),
-            ("--audio", args.audio),
-            ("--images", args.images),
-            ("--both", getattr(args, "both", False)),
-        )
-        if enabled
-    ]
-    if len(modes) > 1:
-        sys.exit(f"Choose only one of {', '.join(modes)}.")
     payload = store.load(getattr(args, "username", None))
     username = getattr(args, "username", None)
     if not username and payload:

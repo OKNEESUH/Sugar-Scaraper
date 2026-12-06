@@ -112,6 +112,7 @@ sugar-gui        # 或 sugar --help
 - Reels：`/reel/<code>/`，`product_type = "clips"`，一条视频。
 - 图片帖：`/p/<code>/`，单图或轮播（2–20 张，`carousel_media[]`）。
 - 混合轮播也存在；`--images` 只拿图片，`--video` 只拿那段视频。
+- 第一次勾选 *Also collect posts* 的扫描会把整个网格走一遍（这样夹在已知 reels 后面的旧图片帖也能收到）；之后 Sync 遇到已有链接就会提前停止。
 
 ### 下载历史
 
