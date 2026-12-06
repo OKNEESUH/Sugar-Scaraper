@@ -3075,6 +3075,9 @@ class App:
         known = store.shortcodes(payload)
         browser.ensure_dirs()
         include_posts = bool(self.include_posts_var.get())
+        effective_stop, backfill = collect.plan_sweep(
+            username, include_posts=include_posts, stop_on_known=True
+        )
         label = "reels and posts" if include_posts else "reels"
         self.post_log(f"Looking for new {label} from @{username}...")
         with browser.browser_context(
@@ -3088,20 +3091,22 @@ class App:
                     "Log in at instagram.com and retry."
                 )
                 return
-            if include_posts:
+            if backfill:
                 self.post_log(
-                    "Scanning the whole grid: known reels no longer stop the scroll, "
-                    "so posts between them are found too."
+                    "First sweep with posts: walking the whole grid once so posts "
+                    "behind known reels are found too."
                 )
             reels = collect.collect_reels(
                 ctx,
                 username,
                 known=known,
-                stop_on_known=not include_posts,
+                stop_on_known=effective_stop,
                 include_posts=include_posts,
             )
-            if include_posts and known:
+            if backfill and known:
                 reels = [reel for reel in reels if reel.shortcode not in known]
+            if backfill and reels:
+                collect.mark_posts_backfilled(username)
 
         if reels:
             store.save(reels, username, merge=True)

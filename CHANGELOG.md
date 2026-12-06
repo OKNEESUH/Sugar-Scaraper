@@ -1,3 +1,12 @@
+## Unreleased
+
+### Posts sweep follows the upstream rule
+
+- Stop-on-known stays the default for every sweep.
+- The first sweep with **Also collect posts** walks the whole grid once, so photo posts hidden behind known reels are found; a marker (`data/posts-backfill.json`) records that the backfill ran, and later sweeps stop early again.
+- The decision lives in `collect.plan_sweep()` and is now shared by the window and the CLI (previously the window always scrolled the whole grid).
+- `download --video|--audio|--images|--both` is one mutually exclusive group, so `--video --images` fails at the parser with a clear message.
+
 # Changelog
 
 All notable changes to this fork. The upstream project's own history (0.1.0 – 0.1.22) is
