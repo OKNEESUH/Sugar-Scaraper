@@ -18,6 +18,7 @@ API_HINTS = ("graphql", "/api/v1/")
 
 KIND_REEL = "reel"
 KIND_POST = "post"
+BACKFILL_FILE = "posts-backfill.json"
 REEL_PRODUCT_TYPES = frozenset({"clips"})
 POST_PRODUCT_TYPES = frozenset({"feed", "carousel_container", "igtv"})
 TIMESTAMP_KEYS = ("taken_at_timestamp", "taken_at", "date_gmt", "date", "created_at")
@@ -29,6 +30,37 @@ SHORTCODE_INDEX = {char: index for index, char in enumerate(SHORTCODE_ALPHABET)}
 MEDIA_ID_EPOCH_MS = 1_314_220_021_721
 MEDIA_ID_SHIFT = 23
 PINNED_BUFFER = 6
+
+
+def backfill_marker() -> Path:
+    return browser.DATA_DIR / BACKFILL_FILE
+
+
+def _marker_accounts() -> list[str]:
+    path = backfill_marker()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    accounts = data.get("accounts") if isinstance(data, dict) else None
+    return [str(name).lower() for name in accounts] if isinstance(accounts, list) else []
+
+
+def posts_backfilled(username: str) -> bool:
+    """True once this account had its one unrestricted posts sweep."""
+    return username.lower() in _marker_accounts()
+
+
+def mark_posts_backfilled(username: str) -> None:
+    accounts = _marker_accounts()
+    if username.lower() in accounts:
+        return
+    accounts.append(username.lower())
+    path = backfill_marker()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"accounts": sorted(accounts)}, indent=1), encoding="utf-8")
+    temporary.replace(path)
 
 
 @dataclass(frozen=True)

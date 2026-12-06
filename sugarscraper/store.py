@@ -110,11 +110,22 @@ def _records_of(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     return [record for record in payload.get("reels", []) if isinstance(record, dict)]
 
 
+def canonical_kind(record: dict[str, Any]) -> str:
+    """What the archive should call this link: a reel or a /p/ post."""
+    return "post" if str(record.get("kind") or "") == "post" else "reel"
+
+
+def canonical_url(record: dict[str, Any], username: str, code: str) -> str:
+    segment = "p" if canonical_kind(record) == "post" else "reel"
+    return f"https://www.instagram.com/{username}/{segment}/{code}/"
+
+
 def _canonical(record: dict[str, Any], username: str) -> dict[str, Any]:
     code = str(record.get("shortcode") or "")
     clean: dict[str, Any] = {
         "shortcode": code,
-        "url": f"https://www.instagram.com/{username}/reel/{code}/",
+        "url": canonical_url(record, username, code),
+        "kind": canonical_kind(record),
         "taken_at": record.get("taken_at") if isinstance(record.get("taken_at"), int) else None,
         "posted_at": record.get("posted_at") if isinstance(record.get("posted_at"), str) else None,
         "estimated": bool(record.get("estimated")),

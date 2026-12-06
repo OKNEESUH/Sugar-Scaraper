@@ -7,10 +7,14 @@ import html as html_lib
 import json
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
+
+_MEDIA_HOSTS = ("instagram.com", "cdninstagram.com", "fbcdn.net")
 
 MAX_IMAGE_BYTES = 24 * 1024 * 1024
 MAX_VIDEO_BYTES = 512 * 1024 * 1024
@@ -154,6 +158,52 @@ _JSON_SCRIPT = re.compile(
 )
 
 
+#: Set by :func:`render_session` so a whole batch shares one browser.
+_RENDER_CTX: object | None = None
+
+
+@contextmanager
+def render_session(*, engine: str = "firefox", headless: bool = True):
+    """Keep one automation browser open for a batch of posts.
+
+    Launching a browser costs a couple of seconds, so downloading twenty posts
+    should pay that once instead of twenty times.
+    """
+    global _RENDER_CTX
+    from . import browser
+
+    previous = _RENDER_CTX
+    manager = browser.browser_context(headless=headless, engine=engine, import_firefox=False)
+    try:
+        ctx = manager.__enter__()
+    except Exception:
+        # No browser here (Playwright missing, profile locked...). Let the
+        # per-item code fall back to its own context and report the real reason.
+        yield None
+        return
+    _RENDER_CTX = ctx
+    try:
+        yield ctx
+    finally:
+        _RENDER_CTX = previous
+        try:
+            manager.__exit__(None, None, None)
+        except Exception:
+            pass
+
+
+def _wait_for_media(page: object, timeout_ms: int = 8_000) -> None:
+    """Return as soon as the page's media JSON exists, instead of a fixed nap."""
+    predicate = (
+        "() => Array.from(document.querySelectorAll('script[type=\"application/json\"]'))"
+        ".some((node) => (node.textContent || '').includes('image_versions2'))"
+    )
+    try:
+        page.wait_for_function(predicate, timeout=timeout_ms)
+    except Exception:
+        pass
+
+
 def rendered_media(url: str) -> dict[str, object]:
     """Open a post in a real browser and read the media out of the page's own JSON.
 
@@ -166,14 +216,33 @@ def rendered_media(url: str) -> dict[str, object]:
     except Exception as exc:  # pragma: no cover - import problems are fatal
         raise DownloadFailed(f"reading the post needs the browser helper: {exc}") from exc
 
+    shared = _RENDER_CTX
     try:
-        with browser.browser_context(
-            headless=True, engine="firefox", import_firefox=False
-        ) as context:
-            page = context.new_page()
-            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-            page.wait_for_timeout(4_000)
-            html = page.content()
+        if shared is not None:
+            try:
+                page = shared.new_page()
+            except Exception:
+                page = None
+            if page is not None:
+                try:
+                    page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+                    _wait_for_media(page)
+                    html = page.content()
+                finally:
+                    page.close()
+            else:
+                html = ""
+        else:
+            with browser.browser_context(
+                headless=True, engine="firefox", import_firefox=False
+            ) as context:
+                page = context.new_page()
+                try:
+                    page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+                    _wait_for_media(page)
+                    html = page.content()
+                finally:
+                    page.close()
     except DownloadFailed:
         raise
     except Exception as exc:
@@ -298,7 +367,7 @@ def _fetch_stream(
         "Accept": "*/*",
         "Referer": "https://www.instagram.com/",
     }
-    if cookie_header:
+    if cookie_header and _allowed_media_host(url):
         headers["Cookie"] = cookie_header
     request = urllib.request.Request(url, headers=headers)
     tmp = target.with_name(target.name + ".part")
@@ -466,10 +535,36 @@ def download_images(
             "No photos found in this post. Private posts need a fresh `sugar login`."
         )
 
+    # Slides are independent HTTP GETs, so fetch them at the same time and
+    # only write them in order afterwards. Five connections is enough to keep a
+    # phone-sized connection busy without looking like a burst.
+    workers = min(5, max(1, len(image_urls)))
+    fetched: list[tuple[str, bytes, str] | None] = [None] * len(image_urls)
+    problems: list[str] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = {
+            pool.submit(_fetch_image, image_url, cookie_header): index
+            for index, image_url in enumerate(image_urls)
+        }
+        for future in as_completed(pending):
+            index = pending[future]
+            try:
+                data, content_type = future.result()
+            except Exception as exc:  # noqa: BLE001 - collected for the message
+                problems.append(f"#{index + 1}: {exc}")
+                continue
+            fetched[index] = (image_urls[index], data, content_type)
+
+    if all(item is None for item in fetched):
+        detail = f" ({problems[0]})" if problems else ""
+        raise DownloadFailed(f"Instagram did not return any photo for this post{detail}")
+
     saved: list[Path] = []
     seen: set[str] = set()
-    for image_url in image_urls:
-        data, content_type = _fetch_image(image_url, cookie_header)
+    for item in fetched:
+        if item is None:
+            continue
+        image_url, data, content_type = item
         digest = hashlib.sha1(data).hexdigest()
         if digest in seen:
             continue
@@ -632,6 +727,18 @@ def _unique(urls: list[str]) -> list[str]:
     return ordered
 
 
+def _allowed_media_host(url: str) -> bool:
+    """True only for https Instagram-owned hosts, so the session never leaks."""
+    try:
+        parts = urlparse(url)
+    except (AttributeError, ValueError):
+        return False
+    if parts.scheme != "https":
+        return False
+    host = (parts.hostname or "").lower()
+    return any(host == name or host.endswith("." + name) for name in _MEDIA_HOSTS)
+
+
 def _fetch_page(url: str, cookie_header: str | None) -> str:
     headers = {
         "User-Agent": USER_AGENT,
@@ -639,7 +746,7 @@ def _fetch_page(url: str, cookie_header: str | None) -> str:
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": "https://www.instagram.com/",
     }
-    if cookie_header:
+    if cookie_header and _allowed_media_host(url):
         headers["Cookie"] = cookie_header
     request = urllib.request.Request(url, headers=headers)
     try:
@@ -655,7 +762,7 @@ def _fetch_image(url: str, cookie_header: str | None) -> tuple[bytes, str]:
         "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
         "Referer": "https://www.instagram.com/",
     }
-    if cookie_header:
+    if cookie_header and _allowed_media_host(url):
         headers["Cookie"] = cookie_header
     request = urllib.request.Request(url, headers=headers)
     try:
