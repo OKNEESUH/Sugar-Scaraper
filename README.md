@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4B5563)](#install)
 [![License: MIT](https://img.shields.io/badge/license-MIT-FB7299)](LICENSE)
-[![Changelog](https://img.shields.io/badge/changelog-0.2.6-FB7299)](CHANGELOG.md)
+[![Changelog](https://img.shields.io/badge/changelog-0.2.12-FB7299)](CHANGELOG.md)
 
 A small, local machine for one Instagram profile's media: it walks the profile, remembers
 what it saw, and leaves the files where you can find them.
