@@ -147,7 +147,7 @@ foreach ($name in @("setup-ok.txt", "runtime-version.txt")) {
 Add-Section "Latest GitHub release"
 try {
     $headers = @{ "User-Agent" = "sugarScraper-diagnostics"; "Accept" = "application/vnd.github+json" }
-    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/OKNEESUH/Sugar-Scaraper/releases/latest" -Headers $headers -TimeoutSec 20
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/OKNEESUH/Sugar-scraper/releases/latest" -Headers $headers -TimeoutSec 20
     Add-Line ("tag: " + $rel.tag_name)
     $asset = $rel.assets | Where-Object { $_.name -eq "sugarScraper-Setup.exe" } | Select-Object -First 1
     if ($asset) {

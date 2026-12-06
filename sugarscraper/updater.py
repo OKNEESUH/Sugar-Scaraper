@@ -18,7 +18,7 @@ from typing import Callable
 
 from . import __version__
 
-REPOSITORY = "OKNEESUH/Sugar-Scaraper"
+REPOSITORY = "OKNEESUH/Sugar-scraper"
 LATEST_RELEASE_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 ASSET_NAME = "sugarScraper-Setup.exe"
 USER_AGENT = f"sugarScraper/{__version__}"
