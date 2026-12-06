@@ -220,8 +220,11 @@ function sanitizeRecords(username, payload) {
     }
     seen.add(code);
 
+    const kind = record.kind === "post" ? "post" : "reel";
+    const segment = kind === "post" ? "p" : "reel";
     const clean = {
       shortcode: code,
+      kind,
       url: `https://www.instagram.com/${username}/reel/${code}/`,
       taken_at: Number.isInteger(record.taken_at) ? record.taken_at : null,
       posted_at: typeof record.posted_at === "string" ? record.posted_at : null,

@@ -5,6 +5,54 @@ not repeated here — see [lem0nbleach/sugar-scraper](https://github.com/lem0nbl
 
 Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors them.
 
+## 0.2.14
+
+- **The interface no longer freezes while it paints.** Row thumbnails and the side preview
+  are decoded on worker threads (48 at a time, viewport rows first), so rendering 556 rows
+  with real covers returns in about 59 ms instead of blocking for about 1.07 s.
+- The search box coalesces keystrokes for 120 ms, so typing five characters rebuilds the
+  list once instead of five times.
+- Refreshing keeps the cover caches; only a newly fetched cover invalidates its own entry.
+- A batch of downloads shares one automation browser (about 2.4 s saved per extra post) and
+  carousel slides are fetched five at a time; the page reader polls for the media JSON
+  instead of sleeping a fixed four seconds.
+- **Recent** is its own sidebar section (last three handles as chips, **Manage recent…** for
+  the full list, stored in `~/.sugar-scraper/data/searches.json`).
+- The README and the Chinese README were rewritten around the current feature set.
+- **Recent** no longer shares the ACCOUNT row with **Load**. It is its own
+  sidebar section: the last three accounts show as one-click chips, with
+  **Manage recent…** opening the full list (Use / ✕ / Clear all). Chips are
+  redrawn after every load, remove and clear, and the account you are on is left
+  out of the chips so the section stays short.
+
+- Carousel slides are fetched concurrently (five connections) and written in
+  page order, so a three-slide post spends 0.1–0.2 s on the network instead of
+  0.24–0.36 s, and longer carousels improve more.
+- A whole batch of downloads now shares one automation browser. Launching it
+  costs ~2.4 s, which used to be paid per post; the browser is also fail-soft,
+  so a missing Playwright install still falls back per item.
+- The post page is no longer given a fixed four-second nap: the reader polls
+  for the media JSON and returns as soon as it exists.
+- **Recent** (next to Load) lists the accounts this app has loaded or synced,
+  most recent first, each with **Use** and **✕**. The list lives in
+  `~/.sugar-scraper/data/searches.json` and never scans download folders; the
+  window can clear one row or all of them.
+
+
+- The archive keeps posts as posts: `store` writes `/p/<code>/` and stores
+  `kind` instead of flattening every link into `/reel/`. Without this, a
+  photo post reloaded from disk came back as a reel.
+- The shared feed does the same on both sides — `remote.sanitize_records()`
+  keeps `kind`, and the worker's `sanitizeRecords()` no longer rewrites a
+  post's URL into a reel's.
+- A `--posts` run now stops at the first known item like every other run,
+  except the very first time on an account: that one sweep is unrestricted so
+  older posts are found, and a marker in `~/.sugar-scraper/data/posts-backfill.json`
+  makes sure it only happens once.
+- Cookies are only attached to Instagram-owned hosts (`instagram.com`,
+  `cdninstagram.com`, `fbcdn.net`), so a media URL taken from page JSON can
+  never carry the session somewhere else.
+
 ## 0.2.13
 
 - Video now comes from the largest separate video+audio pair Instagram serves

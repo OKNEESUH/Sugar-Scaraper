@@ -31,6 +31,7 @@ from . import (
     firefox,
     history,
     remote,
+    searches,
     store,
     thumbs,
     updater,
@@ -323,6 +324,12 @@ class App:
         self._thumb_cache: dict[str, ImageTk.PhotoImage] = {}
         self._thumb_selected_cache: dict[str, ImageTk.PhotoImage] = {}
         self._preview_cache: dict[str, ImageTk.PhotoImage] = {}
+        self._thumb_pil: dict[str, Image.Image] = {}
+        self._thumb_pending: set[str] = set()
+        self._preview_pil: dict[str, Image.Image] = {}
+        self._preview_pending: set[str] = set()
+        self._search_after: str | None = None
+        self._last_query = ""
         self._preview_photo: ImageTk.PhotoImage | None = None
         self.auto_previews_enabled = True
         self._preview_queue: queue.Queue[tuple[dict[str, Any], bool]] = queue.Queue()
@@ -705,7 +712,7 @@ class App:
             font=(self.font_family, 10),
         )
         self.search_entry.pack(side="left", padx=(0, 14), pady=9)
-        self.search_var.trace_add("write", lambda *_args: self._on_search())
+        self.search_var.trace_add("write", lambda *_args: self._schedule_search())
 
         self.theme_button = self._button(
             inner,
@@ -802,6 +809,32 @@ class App:
         )
         self.sync_button.configure(padx=6, pady=7, font=(self.font_family, 9, "bold"))
         self.sync_button.grid(row=0, column=1, sticky="ew", padx=(3, 0))
+
+        self._section(inner, "RECENT").pack(fill="x", pady=(8, 8))
+        recent = tk.Frame(inner, bg=SIDEBAR_BG)
+        recent.pack(fill="x", pady=(0, 12))
+        self.recent_chips = tk.Frame(recent, bg=SIDEBAR_BG)
+        self.recent_chips.pack(fill="x")
+        self.recent_empty = tk.Label(
+            recent,
+            text="Nothing yet. Load a handle and it shows up here.",
+            bg=SIDEBAR_BG,
+            fg=MUTED,
+            font=self.f_small,
+            anchor="w",
+            justify="left",
+            wraplength=196,
+        )
+        self.recent_manage_button = self._button(
+            recent,
+            "Manage recent…",
+            self.open_searches,
+            kind="secondary",
+            anchor="center",
+        )
+        self.recent_manage_button.configure(padx=6, pady=4, font=(self.font_family, 8, "bold"))
+        self.recent_manage_button.pack(fill="x", pady=(4, 0))
+        self._paint_recent()
 
         self._separator(inner).pack(fill="x", pady=(13, 12))
 
@@ -1443,9 +1476,8 @@ class App:
     # --------------------------------------------------------------------- data
 
     def refresh(self) -> None:
-        self._thumb_cache.clear()
-        self._thumb_selected_cache.clear()
-        self._preview_cache.clear()
+        # Cover art is keyed by shortcode, so it never goes stale on a refresh;
+        # keeping the caches stops every sync from re-decoding 500+ JPEGs.
         payload = store.load(self.username)
         if not payload:
             self.rows = []
@@ -1497,9 +1529,17 @@ class App:
         changed = handle.lower() != self.username.lower()
         self.username = handle
         self.username_var.set(handle)
+        try:
+            searches.remember(handle)
+        except OSError:
+            pass
         if changed:
             self.checked.clear()
             self.log_line(f"Switched to @{handle}.")
+        try:
+            self._paint_recent()
+        except tk.TclError:
+            pass
         return True
 
     def _on_username_submit(self, _event: tk.Event | None = None) -> str | None:
@@ -1508,6 +1548,63 @@ class App:
         if self._apply_username():
             self.refresh()
         return "break"
+
+    def open_searches(self) -> None:
+        """Show the accounts this app already loaded, with a delete per row."""
+        window = getattr(self, "searches_window", None)
+        if window is not None and window.winfo_exists():
+            window.reload()
+            window.lift()
+            window.focus_force()
+            return
+        self.searches_window = SearchesWindow(self)
+
+    def _paint_recent(self) -> None:
+        """Show the last few loaded accounts as one-click chips."""
+        if not hasattr(self, "recent_chips"):
+            return
+        for child in self.recent_chips.winfo_children():
+            child.destroy()
+        current = str(self.username_var.get() if hasattr(self, "username_var") else self.username).strip().lower()
+        names = [name for name in searches.names() if name.lower() != current][:3]
+        if names:
+            self.recent_empty.pack_forget()
+        else:
+            self.recent_empty.pack(fill="x", pady=(0, 2))
+        for name in names:
+            chip = self._button(
+                self.recent_chips,
+                "@" + name,
+                lambda account=name: self.use_account(account),
+                kind="secondary",
+                anchor="w",
+            )
+            chip.configure(padx=8, pady=4, font=(self.font_family, 9))
+            chip.pack(fill="x", pady=2)
+
+    def use_account(self, name: str) -> None:
+        """Switch to a remembered account and reload its archive."""
+        self.username_var.set(name)
+        if self._apply_username():
+            self.refresh()
+
+    def _schedule_search(self) -> None:
+        """Coalesce keystrokes so typing does not rebuild the list per key."""
+        pending = self._search_after
+        if pending is not None:
+            try:
+                self.root.after_cancel(pending)
+            except tk.TclError:
+                pass
+        self._search_after = self.root.after(120, self._run_search)
+
+    def _run_search(self) -> None:
+        self._search_after = None
+        query = self.search_var.get().strip()
+        if query == self._last_query:
+            return
+        self._last_query = query
+        self._on_search()
 
     def _on_search(self) -> None:
         self._render_rows()
@@ -1816,6 +1913,8 @@ class App:
                 if code:
                     self._code_to_iid[code] = iid
 
+        self._prime_visible_thumbs()
+
         if hasattr(self, "tab_reel_button"):
             self.tab_reel_button.configure(text="Videos \u00b7 " + str(len(grouped["reel"])))
             self.tab_post_button.configure(text="Posts \u00b7 " + str(len(grouped["post"])))
@@ -1868,48 +1967,139 @@ class App:
         return f"~{value}" if record.get("estimated") else value
 
     def _thumb_for(self, record: dict[str, Any]) -> ImageTk.PhotoImage:
+        """Return a row thumbnail; the decode happens on a worker thread."""
         code = str(record.get("shortcode") or "")
+        if not code:
+            return self._small_placeholder
         cached = self._thumb_cache.get(code)
         if cached is not None:
             return cached
+        ready = self._thumb_pil.get(code)
+        if ready is None:
+            self._request_thumb(code)
+            return self._small_placeholder
+        photo = ImageTk.PhotoImage(ready)
+        self._thumb_cache[code] = photo
+        return photo
 
-        photo = self._small_placeholder
+    def _request_thumb(self, code: str) -> None:
+        if not code or code in self._thumb_pending:
+            return
+        if code in self._thumb_cache or code in self._thumb_pil:
+            return
+        # A 556-row grid would otherwise spawn 556 threads at once; the rows
+        # that are not visible get their thumbnails when they scroll in.
+        if len(self._thumb_pending) >= 48:
+            return
+        self._thumb_pending.add(code)
+        threading.Thread(
+            target=self._decode_thumb, args=(code,), daemon=True
+        ).start()
+
+    def _decode_thumb(self, code: str) -> None:
+        image = None
         try:
             thumbs.ensure_small(code)
             path = thumbs.list_path(code)
             if path.is_file():
-                with Image.open(path) as image:
-                    image = image.convert("RGB")
-                    rounded = Image.new("RGB", image.size, CARD_BG)
-                    rounded.paste(image, (0, 0), self._round_mask(image.size, 8))
-                    photo = ImageTk.PhotoImage(rounded)
+                with Image.open(path) as source:
+                    flat = source.convert("RGB")
+                rounded = Image.new("RGB", flat.size, CARD_BG)
+                rounded.paste(flat, (0, 0), self._round_mask(flat.size, 8))
+                image = rounded
         except Exception:
-            photo = self._small_placeholder
+            image = None
+        self.queue.put(("thumb", (code, image)))
+
+    def _apply_thumb(self, code: str, image: Any) -> None:
+        self._thumb_pending.discard(code)
+        if image is None:
+            self._thumb_cache[code] = self._small_placeholder
+            return
+        self._thumb_pil[code] = image
+        photo = ImageTk.PhotoImage(image)
         self._thumb_cache[code] = photo
-        return photo
+        iid = self._code_to_iid.get(code)
+        tree = self._tree_for_iid(iid) if iid else None
+        if tree is None or iid is None:
+            return
+        widget: ImageTk.PhotoImage = photo
+        try:
+            if iid in tree.selection():
+                widget = self._selected_thumb({"shortcode": code})
+        except tk.TclError:
+            widget = photo
+        try:
+            tree.item(iid, image=widget)
+        except tk.TclError:
+            pass
+
+    def _prime_visible_thumbs(self) -> None:
+        """Warm the rows on screen so scrolling does not wait for decodes."""
+        try:
+            children = self.tree.get_children()
+            first, last = self.tree.yview()
+        except tk.TclError:
+            return
+        total = len(children)
+        if not total:
+            return
+        start = max(0, int(first * total) - 2)
+        stop = min(total, int(last * total) + 3)
+        for iid in children[start:stop]:
+            record = self._record_for_iid(iid)
+            if record is not None:
+                self._request_thumb(str(record.get("shortcode") or ""))
 
     def _preview_for(self, record: dict[str, Any]) -> ImageTk.PhotoImage:
+        """Return the big preview; decoding happens on a worker thread."""
         code = str(record.get("shortcode") or "")
+        if not code:
+            return self._preview_placeholder
         cached = self._preview_cache.get(code)
         if cached is not None:
             return cached
+        ready = self._preview_pil.get(code)
+        if ready is None:
+            self._request_preview(code)
+            return self._preview_placeholder
+        photo = ImageTk.PhotoImage(ready)
+        self._preview_cache[code] = photo
+        return photo
 
-        photo = self._preview_placeholder
+    def _request_preview(self, code: str) -> None:
+        if not code or code in self._preview_pending:
+            return
+        self._preview_pending.add(code)
+        threading.Thread(
+            target=self._decode_preview, args=(code,), daemon=True
+        ).start()
+
+    def _decode_preview(self, code: str) -> None:
+        canvas = None
         try:
             path = thumbs.preview_path(code)
             if path.is_file():
-                canvas = Image.new("RGB", self._preview_box, CARD_BG)
+                box = self._preview_box
+                canvas = Image.new("RGB", box, CARD_BG)
                 with Image.open(path) as image:
                     image = ImageOps.exif_transpose(image).convert("RGB")
-                    image.thumbnail(self._preview_box, Image.Resampling.LANCZOS)
+                    image.thumbnail(box, Image.Resampling.LANCZOS)
                     x = (canvas.width - image.width) // 2
                     y = (canvas.height - image.height) // 2
                     canvas.paste(image, (x, y), self._round_mask(image.size, 12))
-                photo = ImageTk.PhotoImage(canvas)
         except Exception:
-            photo = self._preview_placeholder
-        self._preview_cache[code] = photo
-        return photo
+            canvas = None
+        self.queue.put(("preview", (code, canvas)))
+
+    def _apply_preview(self, code: str, canvas: Any) -> None:
+        self._preview_pending.discard(code)
+        if canvas is not None:
+            self._preview_pil[code] = canvas
+            self._preview_cache[code] = ImageTk.PhotoImage(canvas)
+        record = self._selected_record()
+        if record is not None and str(record.get("shortcode") or "") == code:
+            self._update_preview()
 
     def _on_preview_resize(self, event: tk.Event) -> None:
         width = max(120, min(thumbs.PREVIEW_BOX[0], event.width - 36))
@@ -2428,6 +2618,7 @@ class App:
         return visible
 
     def _on_tree_scroll(self, _event: tk.Event | None = None) -> None:
+        self._prime_visible_thumbs()
         self._schedule_visible_previews(300)
 
     def _scroll_tree(self, *args: Any) -> None:
@@ -2521,6 +2712,8 @@ class App:
         self._thumb_cache.pop(code, None)
         self._thumb_selected_cache.pop(code, None)
         self._preview_cache.pop(code, None)
+        self._thumb_pil.pop(code, None)
+        self._preview_pil.pop(code, None)
         iid = self._code_to_iid.get(code)
         tree = self._tree_for_iid(iid) if iid else None
         if iid and tree is not None:
@@ -2617,6 +2810,10 @@ class App:
                     if value:
                         self.log_line(f"Compacted {int(value)} preview(s).")
                     self.refresh()
+                elif kind == "thumb":
+                    self._apply_thumb(*value)
+                elif kind == "preview":
+                    self._apply_preview(*value)
                 elif kind == "done":
                     self._set_busy(False)
                 elif kind == "quit":
@@ -3243,77 +3440,78 @@ class App:
         failures = 0
         saved_total = 0
         total = max(1, len(records))
-        self.post_progress(0.0, f"Starting {len(records)} item(s)")
-        for index, record in enumerate(records):
-            url = record.get("url")
-            if not url:
-                continue
-            is_post = str(record.get("kind") or "") == collect.KIND_POST
-            if images:
-                wants_images = True
-            elif audio:
-                wants_images = False
-            elif both:
-                # Both: reels save their video, posts save their photos, in one run.
-                wants_images = is_post
-            else:
-                # A photo post has no video stream, so it always saves its photos,
-                # even when the radio is on Video.
-                wants_images = is_post
-            target_dir = (
-                browser.account_download_dir(account, images=True)
-                if wants_images
-                else out_dir
-            )
-            target_dir.mkdir(parents=True, exist_ok=True)
-            if video and is_post:
-                self.post_log("Photo post, so the photos are saved instead of a video.")
-            code = str(record.get("shortcode") or "")
-            self.post_log(f"Downloading {'images' if wants_images else kind}: {url}")
-            self.post_progress(
-                (index / total) * 100.0,
-                f"Downloading {index + 1} / {total} \u00b7 {code or url}",
-            )
-
-            def _file_progress(percent: float, position: int = index) -> None:
-                value = ((position + max(0.0, min(100.0, percent)) / 100.0) / total) * 100.0
-                self.post_progress(
-                    value,
-                    f"Downloading {position + 1} / {total} \u00b7 {code or url}"
-                    f" \u00b7 {percent:.0f}%",
-                )
-
-            saved_files: list[Path] = []
-            try:
-                if wants_images:
-                    paths = downloader.download_images(
-                        str(url), target_dir, cookie, progress=_file_progress
-                    )
-                    for path in paths:
-                        self.post_log(f"  saved to {path}")
-                    saved_files = [Path(str(path)) for path in paths]
-                    saved_total += len(paths)
+        with downloader.render_session():
+            self.post_progress(0.0, f"Starting {len(records)} item(s)")
+            for index, record in enumerate(records):
+                url = record.get("url")
+                if not url:
+                    continue
+                is_post = str(record.get("kind") or "") == collect.KIND_POST
+                if images:
+                    wants_images = True
+                elif audio:
+                    wants_images = False
+                elif both:
+                    # Both: reels save their video, posts save their photos, in one run.
+                    wants_images = is_post
                 else:
-                    path = downloader.download(
-                        str(url),
-                        out_dir,
-                        cookie,
-                        audio=audio,
-                        progress=_file_progress,
-                    )
-                    self.post_log(f"  saved to {path}")
-                    saved_files = [Path(str(path))]
-                    saved_total += 1
-            except downloader.DownloadFailed as exc:
-                failures += 1
-                self.post_log(f"  failed: {exc}")
-            if saved_files:
-                history.add(
-                    account,
-                    record,
-                    saved_files,
-                    mode="images" if wants_images else ("audio" if audio else "video"),
+                    # A photo post has no video stream, so it always saves its photos,
+                    # even when the radio is on Video.
+                    wants_images = is_post
+                target_dir = (
+                    browser.account_download_dir(account, images=True)
+                    if wants_images
+                    else out_dir
                 )
+                target_dir.mkdir(parents=True, exist_ok=True)
+                if video and is_post:
+                    self.post_log("Photo post, so the photos are saved instead of a video.")
+                code = str(record.get("shortcode") or "")
+                self.post_log(f"Downloading {'images' if wants_images else kind}: {url}")
+                self.post_progress(
+                    (index / total) * 100.0,
+                    f"Downloading {index + 1} / {total} \u00b7 {code or url}",
+                )
+
+                def _file_progress(percent: float, position: int = index) -> None:
+                    value = ((position + max(0.0, min(100.0, percent)) / 100.0) / total) * 100.0
+                    self.post_progress(
+                        value,
+                        f"Downloading {position + 1} / {total} \u00b7 {code or url}"
+                        f" \u00b7 {percent:.0f}%",
+                    )
+
+                saved_files: list[Path] = []
+                try:
+                    if wants_images:
+                        paths = downloader.download_images(
+                            str(url), target_dir, cookie, progress=_file_progress
+                        )
+                        for path in paths:
+                            self.post_log(f"  saved to {path}")
+                        saved_files = [Path(str(path)) for path in paths]
+                        saved_total += len(paths)
+                    else:
+                        path = downloader.download(
+                            str(url),
+                            out_dir,
+                            cookie,
+                            audio=audio,
+                            progress=_file_progress,
+                        )
+                        self.post_log(f"  saved to {path}")
+                        saved_files = [Path(str(path))]
+                        saved_total += 1
+                except downloader.DownloadFailed as exc:
+                    failures += 1
+                    self.post_log(f"  failed: {exc}")
+                if saved_files:
+                    history.add(
+                        account,
+                        record,
+                        saved_files,
+                        mode="images" if wants_images else ("audio" if audio else "video"),
+                    )
 
         self.post_progress(100.0, f"Done: {saved_total} file(s) saved")
         self.queue.put(("refresh", None))
@@ -3370,6 +3568,153 @@ class App:
                 subprocess.Popen(["xdg-open", str(path)])
         except Exception as exc:
             messagebox.showerror("Sugar Scraper", f"Could not open {path}: {exc}")
+
+
+class SearchesWindow(tk.Toplevel):
+    """Accounts this app has already loaded, each row with a delete button."""
+
+    def __init__(self, app: "App") -> None:
+        super().__init__(app.root)
+        self.app = app
+        self.title("Recent accounts")
+        self.configure(bg=BG)
+        self.geometry("460x520")
+        self.minsize(420, 340)
+        self.transient(app.root)
+        _set_title_bar(self, app.theme == "dark")
+
+        header = tk.Frame(self, bg=BG)
+        header.pack(fill="x", padx=18, pady=(16, 4))
+        tk.Label(
+            header,
+            text="Recent accounts",
+            bg=BG,
+            fg=TEXT,
+            font=app.f_h2,
+            anchor="w",
+        ).pack(side="left")
+        self.count_label = tk.Label(
+            header, text="", bg=BG, fg=MUTED, font=app.f_small, anchor="w"
+        )
+        self.count_label.pack(side="left", padx=(10, 0))
+        tk.Label(
+            self,
+            text="Names you loaded or synced. Pick one to load it again, or remove it from this list.",
+            bg=BG,
+            fg=MUTED,
+            font=app.f_small,
+            anchor="w",
+            justify="left",
+            wraplength=410,
+        ).pack(fill="x", padx=18, pady=(0, 12))
+
+        footer = tk.Frame(self, bg=BG)
+        footer.pack(side="bottom", fill="x", padx=18, pady=(0, 16))
+        self.clear_button = app._button(
+            footer, "Clear all", self.clear_all, kind="secondary", anchor="center"
+        )
+        self.clear_button.configure(padx=10, pady=6)
+        self.clear_button.pack(side="left")
+        self.close_button = app._button(
+            footer, "Close", self.destroy, kind="secondary", anchor="center"
+        )
+        self.close_button.configure(padx=12, pady=6)
+        self.close_button.pack(side="right")
+
+        card = tk.Frame(self, bg=CARD_BG, highlightbackground=BORDER, highlightthickness=1)
+        card.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+
+        self.canvas = tk.Canvas(card, bg=CARD_BG, highlightthickness=0, bd=0)
+        scroll = ttk.Scrollbar(card, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scroll.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.list_frame = tk.Frame(self.canvas, bg=CARD_BG)
+        self._window = self.canvas.create_window((0, 0), window=self.list_frame, anchor="nw")
+        self.list_frame.bind(
+            "<Configure>",
+            lambda _event: self.canvas.configure(scrollregion=self.canvas.bbox("all")),
+        )
+        self.canvas.bind(
+            "<Configure>",
+            lambda event: self.canvas.itemconfigure(self._window, width=event.width),
+        )
+        self.empty_label = tk.Label(
+            self.list_frame,
+            text="No accounts yet. Load a handle and it will show up here.",
+            bg=CARD_BG,
+            fg=MUTED,
+            font=app.f_small,
+        )
+
+        self.reload()
+
+    def reload(self) -> None:
+        for child in self.list_frame.winfo_children():
+            child.destroy()
+        rows = searches.entries()
+        self.count_label.configure(text=f"{len(rows)} saved" if rows else "")
+        self.clear_button.configure(state="normal" if rows else "disabled")
+        if not rows:
+            self.empty_label = tk.Label(
+                self.list_frame,
+                text="No accounts yet. Load a handle and it will show up here.",
+                bg=CARD_BG,
+                fg=MUTED,
+                font=self.app.f_small,
+            )
+            self.empty_label.pack(pady=30)
+            return
+        for name, at in ((str(row["name"]), str(row.get("at") or "")) for row in rows):
+            self._add_row(name, at)
+
+    def _add_row(self, name: str, at: str) -> None:
+        row = tk.Frame(self.list_frame, bg=CARD_BG)
+        row.pack(fill="x", padx=6, pady=3)
+        tk.Label(
+            row,
+            text=f"@{name}",
+            bg=CARD_BG,
+            fg=TEXT,
+            font=(self.app.font_family, 10, "bold"),
+            anchor="w",
+        ).pack(side="left", padx=(6, 8), pady=7)
+        when = at.replace("T", " ")[:16] if at else ""
+        tk.Label(
+            row, text=when, bg=CARD_BG, fg=MUTED, font=self.app.f_small, anchor="w"
+        ).pack(side="left")
+        remove = self.app._button(
+            row, "✕", lambda: self.remove(name), kind="secondary", anchor="center"
+        )
+        remove.configure(padx=8, pady=2, font=(self.app.font_family, 9, "bold"))
+        remove.pack(side="right", padx=(4, 6), pady=4)
+        use = self.app._button(
+            row, "Use", lambda: self.use(name), kind="secondary", anchor="center"
+        )
+        use.configure(padx=10, pady=2, font=(self.app.font_family, 8, "bold"))
+        use.pack(side="right", padx=2, pady=4)
+
+    def use(self, name: str) -> None:
+        self.app.use_account(name)
+        self.destroy()
+
+    def remove(self, name: str) -> None:
+        try:
+            searches.forget(name)
+        except OSError:
+            pass
+        self.app.log_line(f"Removed @{name} from recent accounts.")
+        self.app._paint_recent()
+        self.reload()
+
+    def clear_all(self) -> None:
+        try:
+            searches.clear()
+        except OSError:
+            pass
+        self.app.log_line("Cleared the recent accounts list.")
+        self.app._paint_recent()
+        self.reload()
 
 
 class HistoryWindow(tk.Toplevel):

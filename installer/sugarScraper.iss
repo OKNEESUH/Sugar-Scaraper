@@ -3,7 +3,7 @@
 
 #define MyAppName "Sugar Scraper"
 #define MyAppFolder "sugarScraper"
-#define MyAppVersion "0.2.13"
+#define MyAppVersion "0.2.14"
 #define MyAppPublisher "Sugar Scraper"
 #define MyAppExeName "sugar-gui.exe"
 
@@ -32,7 +32,7 @@ SetupLogging=yes
 CloseApplications=yes
 RestartApplications=no
 UsePreviousAppDir=yes
-VersionInfoVersion=0.2.13.0
+VersionInfoVersion=0.2.14.0
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} installer
 

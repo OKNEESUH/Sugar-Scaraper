@@ -176,6 +176,15 @@ def sanitize(username: str, payload: Any) -> dict[str, Any] | None:
     return {"username": username, "count": len(records), "reels": records}
 
 
+def _kind_of(record: dict[str, Any]) -> str:
+    return "post" if str(record.get("kind") or "") == "post" else "reel"
+
+
+def _url_for(record: dict[str, Any], username: str, code: str) -> str:
+    segment = "p" if _kind_of(record) == "post" else "reel"
+    return f"https://www.instagram.com/{username}/{segment}/{code}/"
+
+
 def sanitize_records(username: str, payload: Any) -> list[dict[str, Any]]:
     raw = payload.get("reels", []) if isinstance(payload, dict) else []
     seen: set[str] = set()
@@ -189,7 +198,8 @@ def sanitize_records(username: str, payload: Any) -> list[dict[str, Any]]:
         seen.add(code)
         clean: dict[str, Any] = {
             "shortcode": code,
-            "url": f"https://www.instagram.com/{username}/reel/{code}/",
+            "url": _url_for(record, username, code),
+            "kind": _kind_of(record),
             "taken_at": record.get("taken_at") if isinstance(record.get("taken_at"), int) else None,
             "posted_at": record.get("posted_at")
             if isinstance(record.get("posted_at"), str)

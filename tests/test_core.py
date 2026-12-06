@@ -8,13 +8,22 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("SUGARSCRAPER_NO_REMOTE", "1")
 
-from sugarscraper import cli, collect, download, remote, store  # noqa: E402
+from sugarscraper import (  # noqa: E402
+    browser,
+    cli,
+    collect,
+    download,
+    remote,
+    searches,
+    store,
+)
 
 
 class KindParsing(unittest.TestCase):
@@ -411,3 +420,165 @@ class OriginalImageSize(unittest.TestCase):
             ]
         }
         self.assertEqual(download._widest_image(block), "https://cdn/big.jpg")
+
+class KindSurvivesTheArchive(unittest.TestCase):
+    """A post must stay a post: /p/ URL, kind kept, merges included."""
+
+    def setUp(self) -> None:
+        self.home = tempfile.mkdtemp(prefix="sugar-kind-")
+        self.env = mock.patch.dict(os.environ, {"SUGARSCRAPER_HOME": self.home})
+        self.env.start()
+
+    def tearDown(self) -> None:
+        self.env.stop()
+
+    def test_canonical_keeps_kind(self) -> None:
+        post = {"shortcode": "DfNS14Eksao", "kind": "post", "taken_at": 1796000000}
+        reel = {"shortcode": "DgdAa94Rnv5", "kind": "reel", "taken_at": 1796000000}
+        self.assertEqual(store.canonical_kind(post), "post")
+        self.assertEqual(store.canonical_kind(reel), "reel")
+        self.assertEqual(
+            store.canonical_url(post, "someone", "DfNS14Eksao"),
+            "https://www.instagram.com/someone/p/DfNS14Eksao/",
+        )
+        self.assertEqual(
+            store.canonical_url(reel, "someone", "DgdAa94Rnv5"),
+            "https://www.instagram.com/someone/reel/DgdAa94Rnv5/",
+        )
+
+    def test_save_and_reload_keep_posts_as_posts(self) -> None:
+        records = [
+            collect.Reel("someone", "DfNS14Eksao", 1796000000, False, None, collect.KIND_POST),
+            collect.Reel("someone", "DgdAa94Rnv5", 1795900000, False, None, collect.KIND_REEL),
+        ]
+        store.save(records, "someone")
+        payload = store.load("someone")
+        by_code = {row["shortcode"]: row for row in payload["reels"]}
+        self.assertEqual(by_code["DfNS14Eksao"]["kind"], "post")
+        self.assertIn("/p/DfNS14Eksao/", by_code["DfNS14Eksao"]["url"])
+        self.assertEqual(by_code["DgdAa94Rnv5"]["kind"], "reel")
+        self.assertIn("/reel/DgdAa94Rnv5/", by_code["DgdAa94Rnv5"]["url"])
+
+    def test_shared_feed_keeps_kind(self) -> None:
+        payload = {
+            "username": "someone",
+            "reels": [
+                {"shortcode": "DfNS14Eksao", "kind": "post", "url": "https://x/p/DfNS14Eksao/"},
+                {"shortcode": "DgdAa94Rnv5", "kind": "reel", "url": "https://x/reel/DgdAa94Rnv5/"},
+            ],
+        }
+        cleaned = remote.sanitize_records("someone", payload)
+        by_code = {row["shortcode"]: row for row in cleaned}
+        self.assertEqual(by_code["DfNS14Eksao"]["kind"], "post")
+        self.assertIn("/p/DfNS14Eksao/", by_code["DfNS14Eksao"]["url"])
+        self.assertEqual(by_code["DgdAa94Rnv5"]["kind"], "reel")
+
+
+class PostsBackfillMarker(unittest.TestCase):
+    def test_marker_round_trip(self) -> None:
+        home = tempfile.mkdtemp(prefix="sugar-marker-")
+        original = collect.browser.DATA_DIR
+        collect.browser.DATA_DIR = Path(home)
+        try:
+            self.assertFalse(collect.posts_backfilled("someone"))
+            collect.mark_posts_backfilled("someone")
+            self.assertTrue(collect.posts_backfilled("SOMEONE"))
+            self.assertTrue(collect.backfill_marker().is_file())
+            collect.mark_posts_backfilled("someone")
+            self.assertEqual(json.loads(collect.backfill_marker().read_text())["accounts"], ["someone"])
+        finally:
+            collect.browser.DATA_DIR = original
+
+
+class CookieScope(unittest.TestCase):
+    def test_only_instagram_hosts_get_the_cookie(self) -> None:
+        for url in (
+            "https://www.instagram.com/api/v1/media/1/info/",
+            "https://scontent.cdninstagram.com/v/t51/1.mp4",
+            "https://scontent.fbcdn.net/v/t51/1.jpg",
+        ):
+            self.assertTrue(download._allowed_media_host(url), url)
+        for url in (
+            "https://example.com/steal.jpg",
+            "https://notinstagram.com/x.jpg",
+            "http://www.instagram.com/api/v1/media/1/info/",
+            "not a url",
+            "",
+        ):
+            self.assertFalse(download._allowed_media_host(url), url)
+
+class ParallelImageFetch(unittest.TestCase):
+    """Slides come down concurrently but are named in page order."""
+
+    def setUp(self) -> None:
+        self.home = tempfile.mkdtemp(prefix="sugar-parallel-")
+        self.out = Path(tempfile.mkdtemp(prefix="sugar-parallel-out-"))
+        self.urls = [
+            "https://cdn.example/a.jpg",
+            "https://cdn.example/b.jpg",
+            "https://cdn.example/c.jpg",
+        ]
+        self.patches = [
+            mock.patch.object(download, "_collect_image_urls", lambda *a, **k: list(self.urls)),
+            mock.patch.object(download, "_fetch_image", self._fetch),
+            mock.patch.dict(os.environ, {"SUGARSCRAPER_HOME": self.home}),
+        ]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self) -> None:
+        for item in reversed(self.patches):
+            item.stop()
+
+    def _fetch(self, url: str, cookie: str | None):
+        # Later slides answer first, so a sequential loop would reorder them.
+        time.sleep({"a": 0.06, "b": 0.03, "c": 0.0}[url.rsplit("/", 1)[-1][0]])
+        return url.encode(), "image/jpeg"
+
+    def test_slides_keep_their_order(self) -> None:
+        paths = download.download_images("https://www.instagram.com/p/XYZ123/", self.out)
+        self.assertEqual([path.name for path in paths], ["XYZ123_01.jpg", "XYZ123_02.jpg", "XYZ123_03.jpg"])
+        self.assertEqual([path.read_bytes()[:1] for path in paths], [b"h", b"h", b"h"])
+
+    def test_one_failure_still_saves_the_rest(self) -> None:
+        calls = {"n": 0}
+        original = self._fetch
+
+        def flaky(url: str, cookie: str | None):
+            calls["n"] += 1
+            if url.endswith("b.jpg"):
+                raise download.DownloadFailed("boom")
+            return original(url, cookie)
+
+        with mock.patch.object(download, "_fetch_image", flaky):
+            paths = download.download_images("https://www.instagram.com/p/XYZ123/", self.out)
+        self.assertEqual([path.name for path in paths], ["XYZ123_01.jpg", "XYZ123_02.jpg"])
+
+
+class RememberedAccounts(unittest.TestCase):
+    def setUp(self) -> None:
+        self.home = Path(tempfile.mkdtemp(prefix="sugar-searches-"))
+        self.patches = [
+            mock.patch.object(browser, "DATA_DIR", self.home),
+        ]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self) -> None:
+        for item in reversed(self.patches):
+            item.stop()
+
+    def test_recency_and_dedupe(self) -> None:
+        searches.remember("Angelina.ZHQ")
+        searches.remember("someone_else")
+        searches.remember("@angelina.zhq")
+        self.assertEqual(searches.names(), ["angelina.zhq", "someone_else"])
+        self.assertTrue(searches.last_used("ANGELINA.ZHQ"))
+
+    def test_forget_and_clear(self) -> None:
+        for name in ("one", "two", "three"):
+            searches.remember(name)
+        searches.forget("TWO")
+        self.assertEqual(searches.names(), ["three", "one"])
+        searches.clear()
+        self.assertEqual(searches.names(), [])

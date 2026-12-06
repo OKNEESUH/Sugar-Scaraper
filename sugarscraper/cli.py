@@ -244,8 +244,10 @@ def scrape_and_save(
         if pulled_urls:
             payload = store.load(args.username)
     setattr(args, "pulled_urls", pulled_urls)
-    known = store.shortcodes(payload) if only_new else set()
-    label = "new" if stop_on_known else "all"
+    backfill = include_posts and not collect.posts_backfilled(args.username)
+    effective_stop = (stop_on_known or include_posts) and not backfill
+    known = store.shortcodes(payload) if (only_new or effective_stop) else set()
+    label = "new" if effective_stop else "all"
     with browser.browser_context(
         headless=args.headless,
         engine=args.browser,
@@ -259,6 +261,8 @@ def scrape_and_save(
                 "or run `sugar login --force`."
             )
         kind_note = "reels and posts" if include_posts else "reel(s)"
+        if backfill:
+            print("First posts run: scrolling the whole grid once so older posts are found too.")
         print(
             f"Collecting {label} {kind_note} for @{args.username} ... "
             "(this can take a few minutes)"
@@ -269,12 +273,15 @@ def scrape_and_save(
             max_scrolls=args.max_scrolls,
             limit=limit,
             known=known,
-            stop_on_known=stop_on_known,
+            stop_on_known=effective_stop,
             include_posts=include_posts,
             debug=args.debug,
         )
         if only_new and known and not stop_on_known:
             reels = [reel for reel in reels if reel.shortcode not in known]
+
+    if include_posts and reels:
+        collect.mark_posts_backfilled(args.username)
 
     if not reels:
         if only_new:
@@ -474,51 +481,58 @@ def download_many(
     both: bool = False,
     account: str | None = None,
 ) -> int:
-    failures = 0
-    for url in urls:
-        print(f"\nDownloading {url}")
-        is_post = "/p/" in url
-        if images:
-            wants_images = True
-        elif audio:
-            wants_images = False
-        elif both:
-            # Both: reels save their video, posts save their photos, in one run.
-            wants_images = is_post
-        else:
-            # A photo post has no video stream, so it always saves its photos,
-            # even when --video was asked for.
-            wants_images = is_post
-        if video and is_post:
-            print("  note: photo post, saving its photos instead of a video")
-        target_dir = out_dir.parent / "images" if wants_images and not images else out_dir
-        saved: list[Path] = []
-        try:
-            if wants_images:
-                target_dir.mkdir(parents=True, exist_ok=True)
-                paths = downloader.download_images(url, target_dir, cookie)
-                for path in paths:
-                    print(f"  saved to {path}")
-                saved = [Path(str(path)) for path in paths]
+    with downloader.render_session():
+        failures = 0
+        for url in urls:
+            print(f"\nDownloading {url}")
+            is_post = "/p/" in url
+            if images:
+                wants_images = True
+            elif audio:
+                wants_images = False
+            elif both:
+                # Both: reels save their video, posts save their photos, in one run.
+                wants_images = is_post
             else:
-                path = downloader.download(url, out_dir, cookie, audio=audio)
-                print(f"  saved to {path}")
-                saved = [Path(str(path))]
-        except downloader.DownloadFailed as exc:
-            failures += 1
-            print(f"  failed: {exc}")
-        if saved:
-            code = downloader.shortcode_from_url(url) or ""
-            history.add(
-                account or "unfiled",
-                {
-                    "shortcode": code,
-                    "kind": collect.KIND_POST if is_post else collect.KIND_REEL,
-                    "url": url,
-                },
-                saved,
-                mode="images" if wants_images else ("audio" if audio else "video"),
-            )
+                # A photo post has no video stream, so it always saves its photos,
+                # even when --video was asked for.
+                wants_images = is_post
+            if video and is_post:
+                print("  note: photo post, saving its photos instead of a video")
+            if wants_images and not images:
+                # Default layout is <account>/video next to <account>/images; when the
+                # caller pointed somewhere else (--output), keep the photos inside it.
+                sibling = out_dir.name in ("video", "audio")
+                target_dir = (out_dir.parent / "images") if sibling else (out_dir / "images")
+            else:
+                target_dir = out_dir
+            saved: list[Path] = []
+            try:
+                if wants_images:
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    paths = downloader.download_images(url, target_dir, cookie)
+                    for path in paths:
+                        print(f"  saved to {path}")
+                    saved = [Path(str(path)) for path in paths]
+                else:
+                    path = downloader.download(url, out_dir, cookie, audio=audio)
+                    print(f"  saved to {path}")
+                    saved = [Path(str(path))]
+            except downloader.DownloadFailed as exc:
+                failures += 1
+                print(f"  failed: {exc}")
+            if saved:
+                code = downloader.shortcode_from_url(url) or ""
+                history.add(
+                    account or "unfiled",
+                    {
+                        "shortcode": code,
+                        "kind": collect.KIND_POST if is_post else collect.KIND_REEL,
+                        "url": url,
+                    },
+                    saved,
+                    mode="images" if wants_images else ("audio" if audio else "video"),
+                )
     return failures
 
 
