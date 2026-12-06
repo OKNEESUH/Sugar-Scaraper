@@ -359,11 +359,12 @@ def wants_images(url: str, *, images: bool, audio: bool) -> bool:
 def target_dir(url: str, out_dir: Path | None, account: str, *, images: bool, audio: bool) -> tuple[Path, str]:
     kind = "images" if wants_images(url, images=images, audio=audio) else ("audio" if audio else "video")
     if out_dir is not None:
-        directory = out_dir
+        directory = Path(out_dir)
     else:
         directory = browser.account_download_dir(
             account, audio=kind == "audio", images=kind == "images"
         )
+    directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     return directory, kind
 
