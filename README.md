@@ -297,7 +297,7 @@ verifies the new version. User data in `%USERPROFILE%\.sugar-scraper\` and `down
 never touched.
 
 Releases are read from **this** repository — `sugarscraper/updater.py` names
-`OKNEESUH/Sugar-Scaraper` and expects an asset called `sugarScraper-Setup.exe` on the latest
+`OKNEESUH/Sugar-scraper` and expects an asset called `sugarScraper-Setup.exe` on the latest
 release. To publish one: tag `vX.Y.Z`, then attach the built `sugarScraper-Setup.exe`.
 
 Portable copies do not auto-update: replace the folder, then run `install.bat` again.
