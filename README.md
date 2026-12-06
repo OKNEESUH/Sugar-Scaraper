@@ -348,6 +348,7 @@ sugar-scraper/
 │   ├── download.py     # yt-dlp video/audio wrapper + image downloader
 │   ├── thumbs.py       # cover-only fetch + JPEG compression
 │   ├── store.py        # JSON / CSV / TXT output + bundled seed fallback
+│   ├── history.py      # what was already downloaded, per account
 │   ├── remote.py       # shared feed pull/publish + sanitizing
 │   ├── updater.py      # GitHub release check + silent installer handoff
 │   ├── gui.py          # Tkinter desktop UI (light/dark, tabs, calendar)
@@ -356,9 +357,13 @@ sugar-scraper/
 ├── installer/          # Inno Setup wizard + hidden Python/PyPI/browser setup
 ├── tools/              # Windows update diagnostics
 ├── docs/               # screenshots used by this README
+├── tests/              # offline unit tests (unittest, no network)
+├── .github/            # CI matrix, installer workflow, issue templates
 ├── browser-snippet.js  # no-install console version
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
+├── CODE_OF_CONDUCT.md
+├── .editorconfig
 ├── NOTICE
 ├── SECURITY.md
 └── README.zh-CN.md     # 中文说明
@@ -385,4 +390,4 @@ If the upstream author later adds a license, that license governs the parts they
 
 ---
 
-[中文说明](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[中文说明](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md)
