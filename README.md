@@ -5,7 +5,6 @@
 > most of this README come from [@lem0nbleach](https://github.com/lem0nbleach). This
 > repository is an independent continuation: same skeleton, more of the profile — posts as
 > well as reels, photos as well as video, one window instead of a command line.
-> Not affiliated with, nor endorsed by, the original author.
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4B5563)](#install)
