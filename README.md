@@ -1,56 +1,46 @@
 # Sugar Scraper
 
-One window for one Instagram profile. It walks the profile, keeps a local archive of every
-reel and post it finds, shows you the covers, and saves the files into folders you can
-actually open.
+<p align="center"><em>One profile. Every reel and post. On your disk, at the size Instagram serves.</em></p>
 
-> **Built on [`lem0nbleach/sugar-scraper`](https://github.com/lem0nbleach/sugar-scraper).**
-> The collector, the Firefox-session import, the archive format and the command line come
-> from [@lem0nbleach](https://github.com/lem0nbleach). This fork adds the desktop UI and
-> the rest of the profile. It is not affiliated with or endorsed by the original author.
+<p align="center">
+  <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows-0078D4">
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-2ea44f">
+  <img alt="Changelog" src="https://img.shields.io/badge/changelog-0.2.14-555">
+</p>
 
-[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4B5563)](#install)
-[![License: MIT](https://img.shields.io/badge/license-MIT-FB7299)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.2.14-FB7299)](CHANGELOG.md)
+Sugar Scraper is a small Windows desktop app that keeps a copy of **one public Instagram profile**: it collects the links once, remembers which ones you already saved, and downloads the videos and photos you pick — no browser extension, no cloud, no account of ours.
 
-| Light | Dark |
+The whole loop is four ideas:
+
+1. **Collect** — a real browser opens the profile grid and records every `/reel/` and `/p/` link, newest first.
+2. **Browse** — the app shows those links with their covers, dates, and a search box, so you can see what you have before you download anything.
+3. **Download** — one button for the current tab, or right-click for a specific format; files land in a folder per account.
+4. **Remember** — the archive keeps growing, the download history keeps the app from saving twice, and "Recent" keeps the handles you use.
+
+| | |
 | --- | --- |
-| ![Main window, light theme](docs/window-light.png) | ![Main window, dark theme](docs/window-dark.png) |
+| **Collect** | Reels only, or reels + photo posts (`--posts`). Scrolls the grid itself, skips pinned duplicates, stops early when it reaches links it already has. |
+| **Browse** | Two tabs (*Videos* / *Posts*), covers decoded in the background, search, sort by post date or collection order, checkboxes, keyboard `Space` / `Return`. |
+| **Download** | Video (mp4), audio (mp3), photos (every carousel slide), or video + photos in one pass. Up to the largest rendition Instagram serves. |
+| **Remember** | Download history with ✓ marks and a confirm dialog; *Recent* accounts; a posting calendar; a shared feed you can pull from. |
+| **Stay out of the way** | Downloads run in worker threads with a progress bar, the window stays usable, and nothing is written outside `~/.sugar-scraper` + your downloads folder. |
 
-| Download history | Posting calendar |
-| --- | --- |
-| ![History window with cover thumbnails](docs/history.png) | ![Calendar of posting days](docs/calendar.png) |
-
-## What you get
-
-- **Collect** — every reel link, and with one checkbox every regular post too. Ordered by
-  post date, newest first, de-duplicated by shortcode, safe to run again.
-- **See** — 48x72 covers in the list, a 260x400 preview beside it, a posting calendar, and
-  a search box that filters as you type.
-- **Keep** — video as `.mp4`, audio as `.mp3`, every photo of a post (all carousel slides)
-  as `.jpg`, in `downloads/<handle>/video|audio|images`.
-- **Remember** — what you already downloaded, and which handles you have worked with, so a
-  second pass does not start from scratch.
+---
 
 ## Install
 
 ### Windows installer (recommended)
 
-Download `sugarScraper-Setup.exe` from the [latest release](https://github.com/OKNEESUH/Sugar-scraper/releases/latest)
-and run it. It installs per user into `%LOCALAPPDATA%\Programs\sugarScraper`, so no
-administrator rights are needed, and it puts **Sugar Scraper** in the start menu.
+Download **`sugarScraper-Setup.exe`** from the [latest release](https://github.com/OKNEESUH/Sugar-scraper/releases/latest) and run it **from a local folder** such as *Downloads* — running it out of a OneDrive-synced folder can block its temp directory.
 
-The setup prepares a private Python environment for the app: it reuses a Python 3.12 that
-is already on the machine when it can find one, otherwise it downloads the official
-installer (with a mirror fallback), then installs the dependencies and the Playwright
-browser used for the fallback reader. Run the setup from a local folder such as
-`Downloads`; launching it from a OneDrive-synced folder can make Windows refuse the
-temporary directory it needs.
+- Installs per user, no admin rights, `%LOCALAPPDATA%\Programs\sugarScraper`.
+- Bundles Python 3.12 and ffmpeg, so a clean machine needs nothing else.
+- Start menu entry: **Sugar Scraper**.
 
 ### Portable zip
 
-Unzip the release zip, then:
+Grab `sugar-scraper-<version>.zip`, unzip anywhere, and run:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -61,154 +51,199 @@ python -m sugarscraper.gui
 ### From source
 
 ```bash
-git clone https://github.com/OKNEESUH/Sugar-scraper.git
+git clone https://github.com/OKNEESUH/Sugar-scraper
 cd Sugar-scraper
-python -m venv .venv
-.venv/Scripts/python -m pip install -e .
-.venv/Scripts/python -m playwright install firefox
-.venv/Scripts/sugar-gui
+python -m pip install -e .
+python -m playwright install firefox
+sugar-gui        # or: sugar --help
 ```
 
-Linux works the same way (`bin/sugar`, `bin/sugar-gui`, or `nix develop` with the bundled
-flake).
+Python 3.10 or newer. On Linux/macOS, Playwright needs its own system packages (`playwright install-deps`).
 
-## First run
+---
 
-1. Type a handle in **ACCOUNT** (or paste a profile link) and press Enter or **Load**.
-2. Press **Sync**. If you also want photo posts and carousels, tick **Also collect posts**
-   first. The first posts run scrolls the whole grid once so older posts are found.
-3. **Videos · N** and **Posts · N** are two tabs; check rows, or use **Select videos** /
-   **Select images** to mark a whole tab at once.
-4. Pick a mode under **Download only** and press the big button. A mixed selection becomes
-   `Download video + images`.
-5. **History** lists what was saved earlier, **Calendar** shows which days have posts, and
-   **Recent** brings back a handle you used before.
+## Quick start
 
-## Download modes
+```text
+1. Open the app → Log in (opens Firefox on instagram.com; log in there, come back).
+2. Type the handle (or pick one under RECENT) → press Sync.
+3. The grid is collected; covers fill in; the counter says how many links you have.
+4. Pick the Videos or Posts tab, check what you want, press the pink button.
+5. Files are in Downloads → <handle> → video / audio / images.
+```
 
-| Mode | Saves | Folder |
-| --- | --- | --- |
-| Video | the reel's `.mp4` | `downloads/<handle>/video/` |
-| Audio | the reel's `.mp3` (192 kbps) | `downloads/<handle>/audio/` |
-| Images | every photo of a post, every carousel slide | `downloads/<handle>/images/` |
-| Video + images | both of the above in one run | both folders |
+---
 
-Reels save video, posts save photos, and a post always ends up as photos even if the mode
-says video. Audio is the only mode that never falls back to images.
+## The window, in one pass
 
-## Quality
+![Main window, light theme](docs/window-light.png)
 
-- **Video**: the largest pair of separate video and audio streams Instagram offers, muxed
-  to mp4 with the bundled ffmpeg. When a reel carries a 1080x1920 DASH variant that is what
-  you get, not the pre-merged 720p file.
-- **Photos**: the widest candidate the post advertises, so a carousel slide lands as the
-  3024 px original instead of a 150 px thumbnail.
-- **Audio**: mp3 at 192 kbps, extracted with the same bundled ffmpeg.
+- **Top bar** — brand, search, *Update* (checks only when you click), *History*, *Refresh*, theme toggle.
+- **ACCOUNT** — the handle field, *Load*, *Log in*, *Sync*. Sync is the one that talks to Instagram.
+- **RECENT** — the last few handles as chips; *Manage recent…* opens the full list.
+- **CAPTURE / SELECT** — *Also collect posts*, *Fetch all covers*, *Select videos*, *Select images*, *Clear selection*.
+- **TOOLS** — *Calendar* (posting calendar) and *Downloads* (opens the folder).
+- **The list** — two tabs, one row per link, cover + date + link + copy cell. `✓` means it is already in your history.
+- **Preview card** — cover, date, link, the main download button, and *Fetch cover / Copy link / Open*.
+- **ACTIVITY** — a log with a progress bar: `Downloading 7 / 12 · DgdAa94Rnv5 · 64%`.
 
-## Download history
+Dark theme is a different palette, not a different layout:
 
-Every successful save is recorded in `~/.sugar-scraper/data/history.json`, per account and
-per mode. Rows you already saved show a green check in front of the date and are dimmed.
-Selecting them again is allowed: the app asks before it downloads them a second time, and
-**History** offers *Download again*, *Open file*, *Open folder* and *Forget*.
+![Main window, dark theme](docs/window-dark.png)
 
-The same data drives `sugar history` and `sugar download --force` on the command line. It
-never scans the download folders; it only knows what this app saved.
+---
 
-## Remembered accounts
+## Downloading
 
-Handles you load or sync are remembered in `~/.sugar-scraper/data/searches.json` (last 30,
-most recent first). The **RECENT** section shows the last three as one-click chips, and
-**Manage recent…** opens the full list with *Use*, *✕* and *Clear all*. Nothing is copied
-from disk; the list is this app's own history.
+### The tab picks the format
+
+There is no global format switch any more. A row selected in **Videos** downloads a video; a row selected in **Posts** downloads its photos; a mixed selection becomes **Download video + images**. The button text always tells you what will happen and how many rows are included.
+
+Audio is still one right-click away (*Download audio*), or `--audio` on the CLI.
+
+### Quality
+
+- **Video** — yt-dlp is asked for `bestvideo+bestaudio`, so it picks the largest *separate* video stream and muxes it with the best audio in the bundled ffmpeg. In practice that is **1080×1920** for reels (a plain progressive download tops out at 720p). Example: 5,625,848 B / 1080×1920 / 1647 kb/s for one 26 s reel.
+- **Photos** — the photo URLs are read from the post page's own JSON and the *widest* candidate wins, so carousel slides land as the original (3024×4032 in our test post, ~1.9–2.1 MB each).
+- **Fallback** — if the private API answers with an empty body, the post is opened in a real browser and the media is read from the rendered page JSON. Cookies are only ever attached to `instagram.com`, `cdninstagram.com`, `fbcdn.net`.
+
+### Reels, posts, carousels
+
+- Reels are `/reel/<code>/`, product type `clips`, one video.
+- Photo posts are `/p/<code>/`, either one photo or a carousel (2–20 slides, `carousel_media[]`).
+- Mixed carousels exist; `--images` takes the photos, `--video` takes the clip only.
+
+### History
+
+![Download history](docs/history.png)
+
+Every save is recorded in `~/.sugar-scraper/data/history.json` (shortcode, kind, mode, files, timestamp). The list shows `✓` for those rows, and *Select videos* / *Select images* still selects them — if you press download with already-saved rows in the selection, the app asks first:
+
+> 3 of the 12 selected items are already in your download history. Download them again?
+
+*Cancel* leaves everything alone; *Yes* re-downloads. The **History** window shows the entries with their covers and offers *Download again / Open file / Open folder / Forget*.
+
+### Recent accounts
+
+![Recent accounts](docs/recent.png)
+
+Handles you load are remembered in `~/.sugar-scraper/data/searches.json` (max 30, newest first). The sidebar shows the last three as chips; **Manage recent…** lists all of them with *Use* and *✕*, plus *Clear all*. Nothing is read from your downloads folder.
+
+---
+
+## Posting calendar
+
+![Posting calendar](docs/calendar.png)
+
+*Calendar* opens a month grid coloured by how many links were posted that day. Hover for the count, click a day to copy its links (or to filter the list to that day, depending on where you click). Years with no links do not appear.
+
+---
 
 ## Command line
 
-```bash
-sugar login                      # reuse the Instagram session from Firefox
-sugar scrape --posts             # collect every reel and post link
-sugar sync                       # scrape until a known link is reached
-sugar run --posts -n 5           # scrape new links, then download five
-sugar list                       # newest first
-sugar download 1-5 --video       # video of the five newest
-sugar download all --images      # photos of every post in the archive
-sugar download all --both        # reel videos and post photos in one run
-sugar history --forget ABC123    # forget one saved item
-sugar history --clear            # forget the account's history
+Everything the window does is a subcommand; the CLI is handy for cron jobs and for scripted cleanup.
+
+```text
+sugar login                  log in to Instagram once, saving cookies
+sugar scrape [-u NAME]       collect links (add --posts for photo posts too)
+sugar sync [-u NAME]         collect, then fetch the newest ones
+sugar run [-u NAME] [-n N]   collect → fetch → download in one go
+sugar list [-u NAME]         print the archive as a table
+sugar download <link>…       download specific links
+sugar history [-u NAME]      show / --forget / --clear the download history
 ```
 
-`--video`, `--audio` and `--images` are mutually exclusive (`--both` is the exception);
-each writes to its own folder. `--force` skips the "already downloaded" question.
+Useful flags:
+
+| Flag | Meaning |
+| --- | --- |
+| `--posts` | include photo posts and carousels, not only reels |
+| `--video` / `--images` / `--both` | restrict or combine the formats (mutually exclusive on the download command) |
+| `--audio` | download only the audio track (mp3) |
+| `--force` | download even links already in the history |
+| `-o/--output DIR` | where files go for this run |
+| `-n/--count N` | how many new links `run` should fetch |
+
+Examples:
+
+```bash
+sugar sync -u angelina.zhq                     # collect new reels
+sugar sync -u angelina.zhq --posts             # … including photo posts
+sugar download https://www.instagram.com/reel/DgdAa94Rnv5/ --video
+sugar download https://www.instagram.com/p/DfNS14Eksao/ --images -o D:\media
+sugar download all --both                      # every reel + every post photo
+```
+
+---
 
 ## Where things live
 
-| Path | What |
+| Path | Contents |
 | --- | --- |
-| `~/.sugar-scraper/cookies.txt` | the Instagram session imported from Firefox (sensitive) |
-| `~/.sugar-scraper/data/<handle>/links.json` | the archive: shortcode, url, kind, posted_at |
-| `~/.sugar-scraper/data/history.json` | what was downloaded, per account and mode |
+| `%LOCALAPPDATA%\Programs\sugarScraper` | installed app (installer) |
+| `~/.sugar-scraper/cookies.txt` | the Firefox session imported by Playwright (treat as a password) |
+| `~/.sugar-scraper/data/<handle>/links.json` | the archive per account (`links.csv` / `links.txt` alongside) |
+| `~/.sugar-scraper/data/history.json` | download history |
 | `~/.sugar-scraper/data/searches.json` | remembered handles |
-| `~/.sugar-scraper/data/posts-backfill.json` | one-time marker for the unrestricted posts sweep |
-| `~/.sugar-scraper/thumbnails/` | compressed covers, 48x72 and 260x400 |
-| `~/.sugar-scraper/profiles/firefox/` | the Playwright profile used for the fallback reader |
-| `downloads/<handle>/video\|audio\|images/` | the files |
+| `~/.sugar-scraper/thumbnails/` | covers, compressed to 48×72 (list) and 260×400 (preview) |
+| `./downloads/<handle>/video` `audio` `images` | the files, one folder per format |
 
-## Performance
+Set `SUGARSCRAPER_HOME` / `SUGARSCRAPER_DOWNLOADS` to move the app data or the output folder.
 
-The window is built for a 500+ row archive on a laptop:
+---
 
-- Thumbnails and previews decode on worker threads, never on the UI thread. Rendering 556
-  rows with real covers used to block for about **1.07 s**; it now returns in **59 ms** and
-  fills the covers as they arrive (48 decodes in flight, viewport rows first).
-- The search box coalesces keystrokes for 120 ms, so typing five characters rebuilds the
-  list once instead of five times.
-- Cover caches survive a refresh, so a sync no longer re-decodes the grid.
-- A batch of downloads shares one Playwright browser (about 2.4 s saved per extra post) and
-  carousel slides are fetched five at a time.
-- Light/dark swaps the palette in place in about 50 ms.
+## Performance notes
 
-## Limits and privacy
+Numbers measured on a 556-link archive:
 
-- Instagram's Terms of Use prohibit automated scraping. Use this on an account you own or
-  have permission for, and do not re-publish other people's media.
-- Everything stays on this machine: the archive, the covers, the history and the session
-  file. The app talks to Instagram, and to GitHub only when you press **Update**.
-- Rate limits happen. When the private API answers with an empty body, the post is opened in
-  a real browser and read from the page's own JSON; when even that fails, the log says so
-  instead of pretending to have saved a file.
+| Action | Before | Now |
+| --- | --- | --- |
+| Render 556 rows with real covers | 962–1,069 ms blocking | **59 ms**, covers arrive in the background |
+| Typing 5 characters in search | 5 rebuilds | **1 rebuild** (120 ms debounce) |
+| Switching light/dark | full UI rebuild, 381 ms | **in-place palette swap, 55 ms** |
+| Second download in a batch | new browser each time | **shared browser (~2.4 s saved per post)** |
+| Carousel of 3 photos | sequential | **5 at a time** |
 
-## Troubleshooting
+---
 
-| Symptom | Fix |
+## When something goes wrong
+
+| Symptom | What to do |
 | --- | --- |
-| `Log in, then return here and press Enter.` | Press **Login**, finish the sign-in, come back. |
-| `No cover saved yet` | Press **Fetch previews** or **Fetch cover**. |
-| Download says `0 file(s) saved` | The post may be private or the session expired; press **Login** and retry. |
-| Installer exits instantly, no log | Run it from `Downloads` or another local folder, not from OneDrive. |
-| `Python Launcher ... No Python at ...` | The install folder was moved or cleaned; reinstall over it. |
+| *No links yet* after Sync | Log in first; Instagram needs a session for the grid. `Log in` opens Firefox. |
+| `Skipping … already in history` (CLI) | Expected. Use `--force`, or confirm in the dialog in the app. |
+| `There is no video in this post` | That link is a photo post. Use `--images`, or let the Posts tab route it. |
+| Everything fails at once | Instagram is rate-limiting this IP. Wait a few minutes, keep cookies fresh (`Log in`), retry. |
+| Installer exits instantly | Run it from a local folder, not from OneDrive. |
+| *Keeping v0.2.14* after Update | You chose not to update. The button only checks when pressed. |
+
+---
 
 ## Project layout
 
+```text
+sugarscraper/
+  gui.py         Tkinter window, list, previews, downloads, themes
+  collect.py     Playwright collection of reel/post links
+  download.py    yt-dlp + page-JSON fallbacks for video, audio, images
+  history.py     saved-item bookkeeping
+  searches.py    remembered handles
+  store.py       per-account archive (json/csv/txt)
+  thumbs.py      cover download + compression
+  browser.py     Playwright profile, cookie import/export
+  cli.py         subcommands
+  updater.py     GitHub release check (on demand)
+installer/       Inno Setup script, icon, setup-env.ps1
+tests/           offline unit tests
+docs/            screenshots used by this README
 ```
-sugarscraper/      collector, downloader, archive, history, search history, Tk UI
-installer/         Inno Setup script and the Python bootstrap
-worker/            the optional shared feed on Cloudflare Workers
-feeds/             a published archive used as an offline seed
-bin/               launcher scripts
-tests/             offline unit tests (42)
-docs/              screenshots used by this README
-```
 
-## Credits
+---
 
-| Role | Credit |
-| --- | --- |
-| Original project | [lem0nbleach/sugar-scraper](https://github.com/lem0nbleach/sugar-scraper) |
-| Collector, archive format, Firefox import | lem0nbleach |
-| Desktop UI, posts, images, history, calendar | this fork |
+## Credits and licence
 
-## License
+Built on **[lem0nbleach/sugar-scraper](https://github.com/lem0nbleach/sugar-scraper)** — same idea, same skeleton (Playwright collection, per-account archive, cover previews). This repository reworks the UI, adds photo-post collection, the three download modes, history, remembered accounts, the calendar and the in-place theme swap. Not affiliated with, nor endorsed by, the original author.
 
-The additions in this repository are MIT (see [`LICENSE`](LICENSE)). The upstream project
-does not carry a license, so its code stays all rights reserved by its author; see
-[`NOTICE`](NOTICE) for the details.
+Original work © lem0nbleach. Additions in this repository are MIT licensed (see [LICENSE](LICENSE)); the upstream project itself ships no licence, so its code remains all rights reserved.
+
+Instagram is a trademark of Meta. This tool is for personal archiving of content you can already see; respect Instagram's Terms of Use and the rights of the people who posted the media.
